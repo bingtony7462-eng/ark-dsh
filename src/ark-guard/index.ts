@@ -46,10 +46,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /**
- * guard 內部的唯讀白名單（寫死在程式碼，不信任模組自報）。
+ * guard 內部的「免武裝」白名單（寫死在程式碼，不信任模組自報）。
+ * 語意：這些工具只讀狀態、或只改本機設定，完全不碰遊戲畫面，因此不需要武裝即可呼叫。
  * 新工具要變成「永遠 allow」，只能改這裡並經人工審核。
+ * 註：ark_configure 會寫本機 SQLite prefs（不送任何輸入給遊戲），每次呼叫都由 ark-core 落 JSONL 稽核。
  */
-export const GATE_READ_ONLY_WHITELIST: readonly string[] = ['ark_status', 'ark_screenshot', 'maa_probe']
+export const GATE_READ_ONLY_WHITELIST: readonly string[] = ['ark_status', 'ark_configure', 'ark_screenshot', 'maa_probe']
 
 interface PendingCall {
   tool: string
