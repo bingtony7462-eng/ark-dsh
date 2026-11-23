@@ -43,7 +43,10 @@ test('Win32 探測：正常視窗 → connected；標題以環境變數傳入，
   assert.equal(p.address, 'hwnd:1311234')
   assert.equal((p.detail as any).aspect_16_9, true)
   assert.equal(ps.calls[0]!.env.ARK_W32_TITLES, JSON.stringify(cfg.windowTitles))
-  assert.ok(!PS_SCAN.includes('明日方舟'))
+  // 「標題不拼進腳本」只約束可執行的腳本行；PS_SCAN 裡的註解（例如 UTF-8 修正的說明）不算注入。
+  const codeLines = PS_SCAN.split('\n').filter(l => !l.trim().startsWith('#'))
+  assert.ok(!codeLines.some(l => l.includes(cfg.windowTitles[0]!)), '視窗標題不得寫死在腳本的可執行行裡')
+  assert.match(PS_SCAN, /\$env:ARK_W32_TITLES/, '標題必須從環境變數讀取')
 })
 
 test('Win32 探測：最小化 → 不可用；非管理員 → 回報提示', async () => {

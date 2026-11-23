@@ -32,16 +32,17 @@ export function makePng(w: number, h: number, fill: (x: number, y: number) => [n
 
 export interface Boot { ctx: Context; dataDir: string; call(name: string, args?: Record<string, unknown>): Promise<ToolExecutionResult>; dispose(): Promise<void> }
 
-export async function boot(opts: { runtime?: 'adb' | 'playcover' | 'win32' | 'unset'; dataDir?: string; maaBin?: string; device?: Record<string, unknown> } = {}): Promise<Boot> {
+export async function boot(opts: { runtime?: 'adb' | 'playcover' | 'win32' | 'unset'; dataDir?: string; maaBin?: string; device?: Record<string, unknown>; guard?: Record<string, unknown> } = {}): Promise<Boot> {
   const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'ark-data-'))
   const ctx = new Context()
   ctx.plugin(SystemPrompt)
   ctx.plugin(ToolRegistry)
   const fork = ctx.plugin({ name: 'ark-all', apply(c: Context) {
     c.plugin(core, { server: 'tw', runtime: opts.runtime ?? 'adb', dataDir } as never)
-    c.plugin(device, (opts.device ?? { adb: { adbPath: join(FIX, 'fake-adb.sh'), serial: '127.0.0.1:16384' } }) as never)
-    c.plugin(maa, { binary: opts.maaBin ?? join(FIX, 'fake-maa.sh'), fallbackBinary: '/nonexistent/maa-cli' } as never)
-    for (const p of [guard, box, guide, copilot, planner, strategy]) c.plugin(p)
+    c.plugin(device, (opts.device ?? { adb: { adbPath: join(FIX, 'fake-adb.mjs'), serial: '127.0.0.1:16384' } }) as never)
+    c.plugin(maa, { binary: opts.maaBin ?? join(FIX, 'fake-maa.mjs'), fallbackBinary: '/nonexistent/maa-cli' } as never)
+    c.plugin(guard, (opts.guard ?? {}) as never)
+    for (const p of [box, guide, copilot, planner, strategy]) c.plugin(p)
   } })
   await tick(); await tick()
   let n = 0

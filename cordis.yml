@@ -1,0 +1,52 @@
+# ark-dsh 插件組（P0）— 本機設定
+# 路徑一律用絕對路徑（正斜線），來源：cordis.example.yml
+- insert:
+    - id: ark-core
+      name: 'D:/ark-dsh-v2/src/ark-core/index.ts'
+      config:
+        server: tw           # GRYPHLINK 台服（games/Arknights_TC）
+        runtime: win32       # Windows 官方 PC 客戶端
+        account: ''
+        timezone: Asia/Hong_Kong
+    - id: ark-device
+      name: 'D:/ark-dsh-v2/src/ark-device/index.ts'
+      config:
+        backend: auto
+        playcover:
+          address: ''
+        adb:
+          adbPath: adb
+          serial: ''
+        win32:
+          windowTitles: ['明日方舟', 'Arknights']   # 兩隻同名時由 selectWindow 挑可見的大型客戶端窗
+          processName: ''
+    - id: ark-maa
+      name: 'D:/ark-dsh-v2/src/ark-maa/index.ts'
+      config:
+        binary: 'C:/Users/Administrator/AppData/Local/Microsoft/WinGet/Packages/MaaAssistantArknights.maa-cli_Microsoft.Winget.Source_8wekyb3d8bbwe/maa-cli.exe'
+        fallbackBinary: maa-cli
+        profile: default
+    - id: ark-guard
+      name: 'D:/ark-dsh-v2/src/ark-guard/index.ts'
+      config:
+        armed: false            # P1 驗收前必須 false：未武裝 = 執行類工具一律 deny、capabilities=query_only
+        approver: ''            # 只認主人本人 local-human（白名單寫死）；批准記錄寫進 dataDir/guard/approvals-*.jsonl
+        medicineDailyLimit: 0   # 理智藥每日上限（支）；0 = 不准用（fail-closed）
+        maxConsecutiveFailures: 3
+        maxConsecutiveAbnormalScreens: 3
+        maxAttemptsPerStage: 5
+        stallTimeoutMs: 600000      # 10 分鐘沒進展算卡住
+        watchdogIntervalMs: 5000
+        sensitiveTools: []          # 公招加急/高星標籤已內建，這裡補其他敏感工具名
+    - id: ark-box
+      name: 'D:/ark-dsh-v2/src/ark-box/index.ts'
+    - id: ark-guide
+      name: 'D:/ark-dsh-v2/src/ark-guide/index.ts'
+    - id: ark-copilot
+      name: 'D:/ark-dsh-v2/src/ark-copilot/index.ts'
+    - id: ark-planner
+      name: 'D:/ark-dsh-v2/src/ark-planner/index.ts'
+    - id: ark-strategy
+      name: 'D:/ark-dsh-v2/src/ark-strategy/index.ts'
+
+

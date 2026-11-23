@@ -2,18 +2,90 @@
 
 需求來源：開發規格書 v1.0 + 開發指令 v1.1（衝突時以 v1.1 為準，見文末「規格衝突」）。
 
-## 目前階段：P0 環境（程式碼已完成，等待實機驗收）
+## 目前階段：P0 完成，P1 guard 已實作（未武裝）
 
 | 模組 | 階段 | 狀態 |
 |---|---|---|
 | ark-core | P0 | 設定、SQLite + JSONL 落地、run_id、`ark_status` |
 | ark-device | P0 | PlayCover / ADB / Windows PC（win32）後端，連線探測、截圖、全黑/單色/低解析度判定 |
 | ark-maa | P0 | `maa_probe`：二進制、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
-| ark-guard | P1 | 佔位（未載入 = 其他插件只能查詢） |
+| ark-guard | P1 | 已實作：碎石恆 0、理智藥每日上限、熔斷、權限門禁、通知、批准記錄；預設未武裝 |
 | ark-box / ark-guide / ark-copilot / ark-planner | P2 | 佔位 |
 | ark-strategy | P3 | 佔位 |
 
 P0 只註冊三個唯讀工具：`ark_status`、`ark_screenshot`、`maa_probe`。沒有任何會戰鬥、消費或點擊的工具。
+P1 的 guard **不註冊工具**，只掛在 dsh 的 `tools/pre-execute` 上做門禁；未武裝時執行類工具一律 deny，
+`ark_status.capabilities` 維持 `query_only`。
+
+## P1：ark-guard 護欄（程式碼完成，預設未武裝）
+
+### 宣告式門禁（P2 前置）
+
+guard **只認宣告表**，不再用名字前綴判斷：
+
+- 每個插件在 `apply` 時呼叫 `ctx.ark.declareTools([{ name, source }])`（guard 也有同名 API `guard.declareTools` 轉呼叫）。
+  **只能宣告「這工具是誰註冊的」**；`readOnly` 之類的權限自報會被忽略並記錄（`read_only_claims_ignored`）。
+- 唯讀由 guard 內部寫死的白名單決定：目前只有 `ark_status` / `ark_screenshot` / `maa_probe`
+  （`GATE_READ_ONLY_WHITELIST`，要新增只能改 guard 程式碼、人工審核）。
+- 判定順序：**未宣告 → deny（武裝後也 deny）**；已宣告但不在白名單 → 一律視為非唯讀（未武裝 deny、武裝後走既有門禁）；
+  已宣告且在白名單 → 永遠 allow。
+- 未宣告被擋會留稽核：`guard/denied-YYYY-MM-DD.jsonl`（時間、工具、參數摘要、原因）。
+
+**注意（會影響整個 dsh）**：這條規則是「未宣告一律 deny」，所以 dsh 自己的工具（例如 `read` / `write` / `bash`，
+或任何沒有在 ark 宣告表裡的工具）也會被擋。目前只有 ark 的三個唯讀工具會被宣告。
+若你要的是「只鎖 ark 面、其他工具照舊」，需要再給我一條例外規則（例如 passthrough 清單），目前**沒有**做這個例外。
+
+規則與對應設定：
+
+| 規則 | 行為 | 設定／常數 |
+|---|---|---|
+| 碎石恆 0 | 參數任何寫法抓到 stone>0 → 直接 deny，沒有批准通道 | `STONE_ALLOWANCE = 0`（`src/ark-guard/limits.ts`） |
+| 理智藥每日上限 | 超過即拒；用量落地，重啟後仍以當日累計 | `guard.medicineDailyLimit`（預設 0 = 不准用） |
+| 敏感操作（公招加急／高星標籤） | `tools/pre-execute` 回 `ask`；沒有 approval 服務時 dsh fail-closed | `guard.sensitiveTools` 可追加名單 |
+| 同一關連續失敗 | 達門檻 → 熔斷鎖死，不再自動重試 | `maxConsecutiveFailures`（3） |
+| 連續異常畫面（全黑／單色／尺寸不對） | 達門檻 → 熔斷 | `maxConsecutiveAbnormalScreens`（3） |
+| 卡住逾時 | 有操作但超過時限沒進展 → 熔斷（看門狗） | `stallTimeoutMs`（600000） |
+| 同一關重試上限 | 超過就不再有下一次 | `maxAttemptsPerStage`（5） |
+| 畫面靜止判定 | 兩張圖 luma 與 stddev 差都 ≤0.1、檔案大小差 <0.5% 才算靜止 | `src/ark-guard/stillness.ts`（來源：阿米婭 2026-11-22 實測） |
+
+熔斷訊息固定講三件事（可以直接轉述給使用者）：**停在哪一步、缺什麼（缺視窗／缺裝置／缺 MAA／缺設定）、
+是否需要人介入**。例如：
+
+> 停在「1-7」（步驟：執行失敗）：同一關連續失敗 3 次（門檻 3 次）；缺 遊戲視窗；需要人介入：請手動把遊戲視窗開好（不可最小化）。
+
+落地（都在 `ark-core.dataDir` 底下）：
+
+- `guard/approvals-YYYY-MM-DD.jsonl`：批准記錄（動作、誰批准、時間、參數摘要；`requested` / `granted` / `denied`）
+- `guard/notifications-YYYY-MM-DD.jsonl`：熔斷／上限／武裝的結構化事件（走 `Notifier` 介面，不發 Telegram/Discord）
+- `guard/startup.jsonl`：每次 boot 一行啟動留痕（armed 請求值／實際值、approver、設定摘要、sha256 指紋）
+- `guard/denied-YYYY-MM-DD.jsonl`：未宣告工具被擋下的稽核（時間、工具、參數摘要、原因）
+- `guard/medicine-ledger.json`：理智藥當日帳本
+- 既有 `logs/*.jsonl` 與 SQLite `events`：guard 事件也寫一份
+
+武裝（等 P1 驗收通過才做）：
+
+```yaml
+config:
+  armed: true
+  approver: 'local-human'   # 只認主人本人的 humanId，白名單寫死在程式裡
+```
+
+武裝的判定只有一條路：**設定檔**。`armed=true` 而且 `approver` 是白名單裡的 `local-human`（channel 成員 humanId）才算武裝；
+agent id、任意字串、空白、大小寫不同一律視為未授權 → `armed=false`、`capabilities` 仍是 `query_only`、執行類工具全 deny。
+
+**實話**：agent 若擁有 profile 寫入權，仍可以直接改 `cordis.yml` 把 `armed` 打開——這層擋的是「工具面自我武裝」，不是檔案權限。
+防線是「主人認可 + 稽核記錄」：每次 boot 都會在 `guard/startup.jsonl` 留下 armed 請求值、approver 與設定指紋，
+真的武裝時另發一筆高優先通知（`guard_armed`）並在 `ark_status.guard.config_fingerprint` 亮出指紋；
+若沒人動過設定而 armed 變成 true，事後可以從 `%APPDATA%\ark-dsh\guard\` 的紀錄比對出來。不要把它當成程式強制。
+
+P1 尚未完成／已知限制：
+
+- 熔斷狀態只在記憶體，重啟即清零（事件有落盤）；復位只能重啟，不提供遠端復位工具。
+- 還沒有任何執行類工具（P2），所以門禁目前是「擋在門口」；真正的戰鬥／點擊路徑要等 P2 接上。
+- 參數偵測靠欄位名與 argv（stone／medicine）；若參數藏在非慣用欄位名，這一層抓不到，P2 要在 `buildMaaArgs` 再擋一次。
+- 未驗證：在真的 dsh 會話裡、approval 服務存在時 `ask` 的完整批准流程（本機測試只覆蓋 fail-closed 與手動驅動 waterfall）。
+- 未驗證：掛進 dsh 後 guard 的門禁行為（要重啟 app 才看得到，這一輪沒有重啟）。
+- 武裝只防工具面自我武裝，不防「有人直接改 cordis.yml」：見上方實話說明。
 
 ## 安裝：先選你的系統
 
@@ -165,3 +237,17 @@ pnpm dsh web --patch /ABS/PATH/ark-dsh/cordis.yml
 8. maa-dsh-skill 預設基建 `replenish = true`（自動補貨源石碎片，會花資源）。依 v1.1 紅線 4，P1 預設會關掉，需授權才開。
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
+
+## 測試狀態（2026-11-23 實測，Windows / Node 24）
+
+`npm test`：46 項 — 46 pass、0 skip、0 fail。
+
+- 假 adb / 假 maa 已改成跨平台 Node 替身（`test/fixtures/fake-adb.mjs`、`fake-maa.mjs`），原本在 Windows 被
+  skip 的 5 條（假 ADB、全黑畫面、adb 離線／找不到、maa 找不到、狀態落地重啟）與 `execution_path=blocked`
+  那條，現在在 Windows 也真的跑起來（零網路、不碰真實裝置、不呼叫真的 maa）。`src/shared/command.ts` 只把
+  「.mjs/.js 目標」換成「node + 腳本」再 spawn，spawn/stdout/逾時行為不變，真實 adb/maa-cli 不受影響。
+- `Win32 探測：正常視窗 → connected；標題以環境變數傳入，不拼進腳本` 的斷言改成只看「可執行行」是否寫死標題
+  （註解不算），並額外斷言標題取自 `$env:ARK_W32_TITLES`；受測行為沒有放寬。
+- P1 的 26 項（`test/p1-guard.test.ts`）全綠，含「無法自我武裝」三條、「武裝啟動留痕」三條、「宣告式門禁」四條；`npm run typecheck` 通過。
+
+沒有為了讓套件變綠而動 `src/ark-device/win32.ts` 或 `src/shared/exec.ts` 的既有修正。

@@ -4,6 +4,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { run } from '../shared/exec.ts'
+import { runCommand } from '../shared/command.ts'
 
 export interface BackendProbe {
   backend: 'playcover' | 'adb' | 'win32'
@@ -33,7 +34,7 @@ export class AdbBackend implements DeviceBackend {
   private serialArgs(): string[] { return this.cfg.serial ? ['-s', this.cfg.serial] : [] }
 
   async probe(signal: AbortSignal): Promise<BackendProbe> {
-    const r = await run(this.cfg.adbPath, ['devices'], { timeoutMs: 10_000, signal })
+    const r = await runCommand(this.cfg.adbPath, ['devices'], { timeoutMs: 10_000, signal })
     if (!r.ok) return { backend: 'adb', tested: true, connected: false, address: this.cfg.serial || null, detail: { stderr: r.stderr.slice(0, 500) }, error: r.error ?? `adb devices 失敗（code ${r.code}）` }
     const devices = r.stdout.toString('utf8').split('\n').slice(1)
       .map(l => l.trim()).filter(Boolean)
@@ -47,7 +48,7 @@ export class AdbBackend implements DeviceBackend {
   }
 
   async screenshot(signal: AbortSignal): Promise<Capture> {
-    const r = await run(this.cfg.adbPath, [...this.serialArgs(), 'exec-out', 'screencap', '-p'], { timeoutMs: 20_000, signal })
+    const r = await runCommand(this.cfg.adbPath, [...this.serialArgs(), 'exec-out', 'screencap', '-p'], { timeoutMs: 20_000, signal })
     if (!r.ok) return { png: null, error: r.error ?? `screencap 失敗（code ${r.code}）：${r.stderr.slice(0, 300)}`, method: 'adb exec-out screencap -p' }
     return { png: r.stdout, error: null, method: 'adb exec-out screencap -p' }
   }

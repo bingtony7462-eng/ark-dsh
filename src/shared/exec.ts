@@ -26,6 +26,9 @@ export function run(bin: string, args: readonly string[], opts: ExecOptions = {}
     let outLen = 0
     let err = ''
     let timedOut = false
+    // timer 必須先宣告：spawn 同步拋錯時 finish() 會在 setTimeout 之前被呼叫，
+    // 原本寫在後面的 const timer 會踩 TDZ（Cannot access 'timer' before initialization）。
+    let timer: NodeJS.Timeout | undefined
     const finish = (r: ExecResult) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r) } }
     let child
     try {
@@ -34,7 +37,7 @@ export function run(bin: string, args: readonly string[], opts: ExecOptions = {}
       finish({ ok: false, code: null, stdout: Buffer.alloc(0), stderr: '', timedOut: false, error: String(e) })
       return
     }
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, timeoutMs)
+    timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, timeoutMs)
     child.stdout.on('data', (b: Buffer) => {
       outLen += b.length
       if (outLen > maxBytes) { child.kill('SIGTERM'); return }

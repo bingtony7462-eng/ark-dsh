@@ -5,7 +5,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { run } from '../shared/exec.ts'
+import { runCommand } from '../shared/command.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes, executionPath } from './probe.ts'
 import { jsonRender, openObject, asJson } from '../shared/tool-helpers.ts'
 import type {} from '../ark-core/index.ts'
@@ -50,20 +50,20 @@ export class ArkMaa extends Service {
     let binary: string | null = null
     let versionFlag: string | null = null
     for (const b of [this.config.binary, this.config.fallbackBinary]) {
-      const r = await run(b, ['--version'], { timeoutMs: 10_000, signal })
+      const r = await runCommand(b, ['--version'], { timeoutMs: 10_000, signal })
       if (r.ok) { binary = b; versionFlag = r.stdout.toString('utf8').trim(); break }
       errors.push(`${b} --version: ${r.error ?? `code ${r.code}`}`)
     }
     const base: MaaProbe = { found: false, binary: null, version_flag: null, cli_version: null, core_version: null, core_ready: false, config_dir: null, usage: null, subcommands: [], routes: null, probed_at: new Date().toISOString(), errors }
     if (!binary) return base
-    const ver = await run(binary, ['version'], { timeoutMs: 15_000, signal })
+    const ver = await runCommand(binary, ['version'], { timeoutMs: 15_000, signal })
     const verText = ver.stdout.toString('utf8') + '\n' + ver.stderr
     const v = parseVersions(verText + '\n' + (versionFlag ?? ''))
     if (!ver.ok) errors.push(`maa version: code ${ver.code} ${ver.stderr.slice(0, 200)}`)
-    const help = await run(binary, ['--help'], { timeoutMs: 10_000, signal })
+    const help = await runCommand(binary, ['--help'], { timeoutMs: 10_000, signal })
     const parsed = parseHelpCommands(help.stdout.toString('utf8'))
     if (!help.ok) errors.push(`maa --help: code ${help.code}`)
-    const dir = await run(binary, ['dir', 'config'], { timeoutMs: 10_000, signal })
+    const dir = await runCommand(binary, ['dir', 'config'], { timeoutMs: 10_000, signal })
     const result: MaaProbe = {
       found: true,
       binary,
@@ -90,9 +90,10 @@ export class ArkMaa extends Service {
 
 export const toolsPlugin = {
   name: 'ark-maa-tools',
-  inject: ['tools', 'arkMaa'] as const,
+  inject: ['tools', 'arkMaa', 'ark'] as const,
   apply(ctx: Context) {
-    ctx.effect(() => ctx.tools.register(defineTool({
+    // 走單一入口（先宣告後註冊）；唯讀與否由 ark-guard 的白名單決定。
+    ctx.effect(() => ctx.ark.registerArkTool('maa_probe', defineTool({
       name: 'maa_probe',
       description: '探測本機 maa-cli：版本、MaaCore 是否就緒、實際子命令清單與各功能應走的命令。唯讀。',
       parameters: {},

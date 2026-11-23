@@ -1,9 +1,9 @@
 {
   "name": "ark-dsh",
-  "version": "0.1.0-p0",
+  "version": "0.1.0-p1",
   "private": true,
   "type": "module",
-  "description": "明日方舟自動遊玩 dsh 插件組（v1.1，P0 階段）",
+  "description": "明日方舟自動遊玩 dsh 插件組（v1.1，P0 完成、P1 guard 已實作但未武裝）",
   "engines": { "node": ">=22.5" },
   "scripts": {
     "typecheck": "tsc --noEmit",

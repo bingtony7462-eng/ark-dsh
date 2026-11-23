@@ -7,8 +7,6 @@ import { parseHelpCommands, parseVersions, deriveRoutes } from '../src/ark-maa/p
 import { parseMaaToolsPort } from '../src/ark-device/backends.ts'
 import { checkPng } from '../src/shared/png.ts'
 
-// 假的 maa/adb 是 bash 腳本，Windows 上跳過這些模擬測試（Windows 請用 npm run p0 做實機驗收）
-const skipShell = process.platform === 'win32'
 
 const good = makePng(1920, 1080, (x, y) => [(x * 7) % 256, (y * 3) % 256, (x + y) % 256])
 const black = makePng(1920, 1080, () => [0, 0, 0])
@@ -42,7 +40,7 @@ test('截圖判定：正常 / 全黑 / 解析度過低', () => {
   assert.equal(checkPng(Buffer.from('not a png')).valid, false)
 })
 
-test('ark_status（模擬 ADB）：回報後端、連線、有效截圖；PlayCover 標明未測', { skip: skipShell }, async () => {
+test('ark_status（模擬 ADB）：回報後端、連線、有效截圖；PlayCover 標明未測', async () => {
   process.env.FAKE_ADB_DEVICES = '127.0.0.1:16384\tdevice'
   process.env.FAKE_ADB_PNG = good
   const b = await boot({ runtime: 'adb' })
@@ -63,15 +61,16 @@ test('ark_status（模擬 ADB）：回報後端、連線、有效截圖；PlayCo
   assert.equal(v.maa.core_version, '6.16.8')
   assert.equal(v.maa.routes.infrast, 'maa run + task file')
   assert.equal(v.storage.sqlite, 'ok')
-  // 紅線 2：ark-guard 未實作/未載入 → 只能查詢
-  assert.equal(v.guard_loaded, false)
+  // 紅線 2：ark-guard 未武裝（P1 預設）→ 只能查詢
+  assert.equal(v.guard_loaded, true)
+  assert.equal(v.guard.armed, false)
   assert.equal(v.capabilities, 'query_only')
-  assert.equal(v.modules['ark-guard'].implemented, false)
+  assert.equal(v.modules['ark-guard'].implemented, true)
   assert.equal(v.modules['ark-strategy'].stage, 'P3')
   await b.dispose()
 })
 
-test('ark_status：畫面全黑 → ok=false 並寫明原因', { skip: skipShell }, async () => {
+test('ark_status：畫面全黑 → ok=false 並寫明原因', async () => {
   process.env.FAKE_ADB_DEVICES = '127.0.0.1:16384\tdevice'
   process.env.FAKE_ADB_PNG = black
   const b = await boot({ runtime: 'adb' })
@@ -82,7 +81,7 @@ test('ark_status：畫面全黑 → ok=false 並寫明原因', { skip: skipShell
   await b.dispose()
 })
 
-test('ark_status：裝置離線 / 找不到', { skip: skipShell }, async () => {
+test('ark_status：裝置離線 / 找不到', async () => {
   process.env.FAKE_ADB_PNG = good
   process.env.FAKE_ADB_DEVICES = '127.0.0.1:16384\toffline'
   let b = await boot({ runtime: 'adb' })
@@ -115,7 +114,7 @@ test('PlayCover 後端在非 macOS 上如實回報不支援（不假裝成功）
   await b.dispose()
 })
 
-test('找不到 maa 時回報 found=false', { skip: skipShell }, async () => {
+test('找不到 maa 時回報 found=false', async () => {
   const b = await boot({ maaBin: '/nonexistent/maa' })
   const v = (await b.call('maa_probe')).value as any
   assert.equal(v.found, false)
@@ -134,7 +133,7 @@ test('P0 工具面：只有唯讀工具；無戰鬥/消費/點擊工具', async 
   await b.dispose()
 })
 
-test('狀態落地：重啟後 SQLite 與 JSONL 保留', { skip: skipShell }, async () => {
+test('狀態落地：重啟後 SQLite 與 JSONL 保留', async () => {
   process.env.FAKE_ADB_DEVICES = '127.0.0.1:16384\tdevice'
   process.env.FAKE_ADB_PNG = good
   const b1 = await boot()

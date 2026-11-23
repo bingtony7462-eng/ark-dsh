@@ -55,6 +55,9 @@ public static class ArkW32 {
 /** 列出標題完全相符的頂層視窗；輸出 JSON。 */
 export const PS_SCAN = `
 $ErrorActionPreference = 'Stop'
+# 中文標題必須以 UTF-8 輸出，否則 Node 端讀到的是亂碼（實測中文標題會變成問號）
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -TypeDefinition @'
 ${CSHARP}
 '@ -ReferencedAssemblies System.Drawing
@@ -77,6 +80,8 @@ foreach ($h in [ArkW32]::TopLevel()) {
 /** 以 PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT) 截取客戶區到 PNG。 */
 export const PS_CAPTURE = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -TypeDefinition @'
 ${CSHARP}
 '@ -ReferencedAssemblies System.Drawing
@@ -108,6 +113,17 @@ export function selectWindow(scan: Win32Scan, cfg: Win32Config): { window: Win32
     c = c.filter(w => (w.process ?? '').toLowerCase() === want)
   }
   if (c.length === 0) return { window: null, error: `找不到標題為 ${cfg.windowTitles.map(t => `「${t}」`).join(' / ')} 的遊戲視窗（遊戲需先手動啟動）` }
+  if (c.length > 1) {
+    // 本機實測：客戶端會同時留下一個隱藏的同名佔位窗（visible=false、640x480），
+    // 直接報「同名視窗」會選不到真的客戶端窗。先挑「可見 + 客戶區 >= 960x540」的那隻。
+    const real = c.filter(w => w.visible && w.client_w >= 960 && w.client_h >= 540)
+    if (real.length === 1) return { window: real[0]!, error: null }
+    if (real.length > 1) c = real
+    else {
+      const visible = c.filter(w => w.visible)
+      if (visible.length === 1) return { window: visible[0]!, error: null }
+    }
+  }
   if (c.length > 1) return { window: null, error: `找到 ${c.length} 個同名視窗，請在設定 win32.processName 指定執行檔` }
   return { window: c[0]!, error: null }
 }

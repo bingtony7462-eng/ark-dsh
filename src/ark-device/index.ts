@@ -96,7 +96,8 @@ export const toolsPlugin = {
   name: 'ark-device-tools',
   inject: ['tools', 'arkDevice', 'ark'] as const,
   apply(ctx: Context) {
-    ctx.effect(() => ctx.tools.register(defineTool({
+    // 走單一入口（先宣告後註冊）；唯讀與否由 ark-guard 的白名單決定。
+    ctx.effect(() => ctx.ark.registerArkTool('ark_screenshot', defineTool({
       name: 'ark_screenshot',
       description: '截取遊戲畫面並檢查有效性（尺寸、全黑、單色）。唯讀。',
       parameters: {},
