@@ -1,6 +1,6 @@
 {
   "name": "ark-dsh",
-  "version": "0.1.1-p1",
+  "version": "0.1.2-p1",
   "type": "module",
   "description": "明日方舟自動遊玩 dsh 插件組（v1.1，P0 環境 + P1 ark-guard 已實作，guard 預設未武裝＝只能查詢）",
   "license": "MIT",

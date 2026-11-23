@@ -7,6 +7,7 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { ArkStore } from './store.ts';
+import { type ArkToolTier } from '../shared/tool-helpers.ts';
 export type Server = 'cn' | 'tw' | 'global' | 'jp' | 'unset';
 export type Runtime = 'auto' | 'playcover' | 'adb' | 'win32' | 'unset';
 export type ConcreteRuntime = 'playcover' | 'adb' | 'win32';
@@ -33,16 +34,19 @@ export interface ModuleInfo {
     note?: string;
 }
 /**
- * 工具宣告：模組只能宣告「這個工具是我註冊的」（名稱 + 來源），不能宣告權限等級。
- * 是否唯讀由 ark-guard 內部白名單決定；宣告帶 readOnly 會被忽略並記錄。
+ * 工具宣告：模組只能宣告「這個工具是我註冊的」（名稱 + 來源 + 權限層級 tier）。
+ * tier 由宣告的模組在 registerArkTool 提供，ark-guard 依 tier 決定放行或門禁；
+ * readOnly 之類的權限自報一律忽略並記錄（唯讀與否由 guard 決定）。
  */
 export interface ToolDeclaration {
     name: string;
     source: string;
+    tier?: ArkToolTier;
 }
 export interface DeclaredTool {
     name: string;
     source: string;
+    tier?: ArkToolTier;
     declared_at: string;
 }
 /** 其他模組回報自身狀態給 ark_status 用的介面（由各服務實作）。 */
@@ -80,7 +84,7 @@ export declare class ArkCore extends Service {
         source: Record<string, 'config' | 'saved' | 'default'>;
     };
     registerModule(name: string, info: ModuleInfo): () => void;
-    /** 宣告「這個工具是誰註冊的」。只收 name + source；readOnly 之類的權限自報一律忽略並記錄。 */
+    /** 宣告「這個工具是誰註冊的、屬於哪個 tier」。readOnly 之類的權限自報一律忽略並記錄。 */
     declareTools(decls: readonly ToolDeclaration[]): () => void;
     /** 有多少次模組自報 readOnly 被忽略（給 ark_status / guard 稽核看）。 */
     get readOnlyClaimsIgnored(): number;
@@ -91,10 +95,13 @@ export declare class ArkCore extends Service {
         at: string;
     }[];
     /**
-     * ark 工具的唯一註冊入口：先宣告、後註冊（實作與掃描白名單都在 register-tool.ts）。
-     * sourceOverride 給「呼叫端就在 ark-core 自己」的情況用——這時堆疊推導不到來源。
+     * 舊 API 的委派入口：等於 registerArkTool(ctx, { module, tier }, definition)（單一入口在 shared/tool-helpers.ts）。
+     * 新代碼請直接用 shared 的 registerArkTool；這裡留著是為了讓 ctx.ark.registerArkTool 仍然可用。
      */
-    registerArkTool(name: string, definition: ToolDefinition, sourceOverride?: string): () => void;
+    registerArkTool(name: string, definition: ToolDefinition, meta: {
+        module: string;
+        tier: ArkToolTier;
+    }): () => void;
 }
 /** ark_status（唯讀總覽）與 ark_configure（对话內免改檔設定，隨插即用）。 */
 export declare const statusPlugin: {
@@ -106,3 +113,4 @@ export declare const name = "ark-core";
 export declare const inject: string[];
 export declare const Config: z<ArkCoreConfig>;
 export declare function apply(ctx: Context, config: ArkCoreConfig): void;
+export { registerArkTool, getArkToolDeclaration, listArkToolDeclarations, type ArkToolMeta, type ArkToolTier } from '../shared/tool-helpers.ts';

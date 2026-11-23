@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { boot, type Boot } from './helpers.ts'
 import { jsonRender, openObject } from '../src/shared/tool-helpers.ts'
-import { registerArkToolVia, type ArkToolRegistrationHooks } from '../src/ark-core/register-tool.ts'
+import { getArkToolDeclaration, registerArkTool, type ArkToolTier } from '../src/shared/tool-helpers.ts'
 import type * as Ts from 'typescript'
 import {
   APPROVER_WHITELIST, MedicineLedger, STONE_ALLOWANCE, dayKey, detectSensitiveArgs, detectSpend, isSensitiveTool,
@@ -42,10 +42,12 @@ async function withFake(
   b: Boot,
   name: string,
   body: (args: Record<string, unknown>) => Promise<unknown>,
-  opts: { declare?: boolean; extra?: Record<string, unknown> } = {},
+  opts: { declare?: boolean; tier?: ArkToolTier; extra?: Record<string, unknown> } = {},
 ): Promise<() => void> {
-  // 預設先宣告（宣告式門禁只認登記表）；要測試「未宣告」就傳 declare:false。
-  if (opts.declare !== false) b.ctx.ark.declareTools([{ name, source: 'test', ...(opts.extra ?? {}) }] as never)
+  // 預設先宣告（action tier）；要測試「未宣告」就傳 declare:false，要測 query/configure/approval 就指定 tier。
+  if (opts.declare !== false) {
+    b.ctx.ark.declareTools([{ name, source: 'test', tier: opts.tier ?? 'action', ...(opts.extra ?? {}) }] as never)
+  }
   return b.ctx.tools.register(fakeTool(name, body))
 }
 
@@ -61,7 +63,7 @@ function bypassOf(dataDir: string): any[] {
 
 // 單一入口掃描：用 TypeScript AST 找所有 callee 為 *.tools.register 的呼叫（AST 天生忽略註解/字串）。
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src')
-const REGISTER_TOOL_FILE = join(SRC, 'ark-core', 'register-tool.ts')
+const REGISTER_TOOL_FILE = join(SRC, 'shared', 'tool-helpers.ts')
 
 function loadTypescript(): typeof Ts {
   return createRequire(import.meta.url)('typescript') as typeof Ts
@@ -570,6 +572,16 @@ test('guard 宣告式門禁：所有由 ark 插件註冊的工具都必須出現
   const declared = [...b.ctx.ark.toolDeclarations.keys()].sort()
   assert.deepEqual(declared, registered, '有工具註冊了卻沒宣告 → 宣告式門禁會漏掉它')
   assert.equal(registered.length, 4)
+
+  // tier 契約：query / configure / query / query（上游 v0.1.2 的 tier 設計）
+  const tiers = Object.fromEntries([...b.ctx.ark.toolDeclarations.values()].map(d => [d.name, d.tier]))
+  assert.deepEqual(tiers, {
+    ark_status: 'query',
+    ark_configure: 'configure',
+    ark_screenshot: 'query',
+    maa_probe: 'query',
+  })
+  assert.deepEqual(getArkToolDeclaration('ark_configure'), { name: 'ark_configure', module: 'ark-core', tier: 'configure' })
   await b.dispose()
 })
 
@@ -618,6 +630,36 @@ test('guard 宣告式門禁：模組自稱 readOnly=true 但不在 guard 白名�
   assert.ok(summary.guard.declarations.read_only_claims_ignored >= 1, '自報 readOnly 要被記錄並忽略')
   assert.ok(!summary.guard.declarations.read_only_whitelist.includes('battle_scan'))
   await unarmed.dispose()
+})
+
+test('guard 宣告式門禁：query/configure 類免武裝直接放行，action/approval 未武裝一律 deny', async () => {
+  const b = await boot({ runtime: 'unset', guard: { watchdogIntervalMs: 0 } })
+  let calls = 0
+  await withFake(b, 'ark_query_probe', async () => { calls++; return { ok: true } }, { tier: 'query' })
+  await withFake(b, 'ark_config_probe', async () => { calls++; return { ok: true } }, { tier: 'configure' })
+  await withFake(b, 'maa_action_probe', async () => { calls++; return { ok: true } }, { tier: 'action' })
+  await withFake(b, 'maa_approval_probe', async () => { calls++; return { ok: true } }, { tier: 'approval' })
+
+  assert.equal((await b.call('ark_query_probe', {})).isError, false, 'query 未武裝可呼叫')
+  assert.equal((await b.call('ark_config_probe', {})).isError, false, 'configure 未武裝可呼叫')
+  assert.match(failureMessage(await b.call('maa_action_probe', {})), /\[ark-guard:not-armed\]/)
+  assert.match(failureMessage(await b.call('maa_approval_probe', {})), /\[ark-guard:not-armed\]/)
+  assert.equal(calls, 2, '未武裝時只有 query/configure 會真的執行')
+
+  // 真的內建工具：未武裝時 ark_configure 可用，但 capabilities 必須還是 query_only
+  assert.equal((await b.call('ark_configure', {})).isError, false)
+  const status = (await b.call('ark_status')).value as any
+  assert.equal(status.capabilities, 'query_only')
+  assert.equal(status.guard.armed, false)
+  await b.dispose()
+
+  // approval tier 在武裝後要回 ask（沒有 approval 服務 → fail-closed deny，理由帶 approval）
+  const armed = await boot({ runtime: 'unset', guard: ARMED })
+  await withFake(armed, 'maa_approval_probe', async () => ({ ok: true }), { tier: 'approval' })
+  const asked = await armed.call('maa_approval_probe', {})
+  assert.equal(asked.isError, true)
+  assert.match(failureMessage(asked), /\[ark-guard:approval\]/)
+  await armed.dispose()
 })
 
 test('guard 作用域：未宣告的非 ark 工具（read/write/pwsh 等）一律 allow', async () => {
@@ -674,7 +716,7 @@ test('guard 逃生門降級：guard.enabled=false 或 ARK_GUARD_DISABLED=1 時�
   }
 })
 
-test('guard 單一入口：src 底下除 register-tool.ts 外不得直接呼叫 ctx.tools.register', () => {
+test('guard 單一入口：src 底下除 tool-helpers.ts 外不得直接呼叫 ctx.tools.register', () => {
   const hits = directRegistrationHits()
   const offenders = hits.filter(h => resolve(h.file) !== resolve(REGISTER_TOOL_FILE))
   assert.deepEqual(offenders, [], `不允許直接註冊（請走 registerArkTool）：${JSON.stringify(offenders)}`)
@@ -684,29 +726,48 @@ test('guard 單一入口：src 底下除 register-tool.ts 外不得直接呼叫 
 test('guard 單一入口：宣告與註冊不會出現半套狀態（先宣告後註冊，任一步失敗會拋錯）', () => {
   const order: string[] = []
   const declared = new Map<string, unknown>()
-  const tools = new Map<string, unknown>()
-  const failing: ArkToolRegistrationHooks = {
-    declareTools: (decls) => { order.push('declare'); for (const d of decls) declared.set(d.name, d); return () => { declared.clear() } },
-    register: () => { order.push('register'); throw new Error('boom') },
+  const failingCtx = {
+    ark: {
+      declareTools: (decls: readonly { name: string }[]) => {
+        order.push('declare')
+        for (const d of decls) declared.set(d.name, d)
+        return () => { declared.clear() }
+      },
+    },
+    tools: {
+      register: () => { order.push('register'); throw new Error('boom') },
+    },
   }
-  assert.throws(() => registerArkToolVia(failing, 'maa_fight', { name: 'maa_fight' }, 'test-ark'), /註冊失敗/)
+  assert.throws(
+    () => registerArkTool(failingCtx as never, { module: 'test', tier: 'action' }, { name: 'test_failing_tool' } as never),
+    /註冊失敗/,
+  )
   assert.deepEqual(order, ['declare', 'register'], '順序必須是先宣告、後註冊')
-  assert.equal(tools.size, 0, '註冊失敗後工具不存在')
   assert.equal(declared.size, 0, '註冊失敗要把宣告撤掉，不留半套')
+  assert.equal(getArkToolDeclaration('test_failing_tool'), undefined, '失敗時模組級宣告表也不得留殘留')
 
-  // 正常路徑：兩邊都成立，disposer 一起清掉
+  // 正常路徑：先宣告、後註冊；disposer 一起清掉
   const okDeclared = new Map<string, unknown>()
   const okTools = new Map<string, unknown>()
-  const healthy: ArkToolRegistrationHooks = {
-    declareTools: (decls) => { for (const d of decls) okDeclared.set(d.name, d); return () => { okDeclared.clear() } },
-    register: () => { okTools.set('maa_fight', true); return () => { okTools.clear() } },
+  const healthyCtx = {
+    ark: {
+      declareTools: (decls: readonly { name: string }[]) => {
+        for (const d of decls) okDeclared.set(d.name, d)
+        return () => { okDeclared.clear() }
+      },
+    },
+    tools: {
+      register: () => { okTools.set('test_ok_tool', true); return () => { okTools.clear() } },
+    },
   }
-  const dispose = registerArkToolVia(healthy, 'maa_fight', { name: 'maa_fight' }, 'test-ark')
+  const dispose = registerArkTool(healthyCtx as never, { module: 'test', tier: 'query' }, { name: 'test_ok_tool' } as never)
   assert.equal(okDeclared.size, 1)
   assert.equal(okTools.size, 1)
+  assert.deepEqual(getArkToolDeclaration('test_ok_tool'), { name: 'test_ok_tool', module: 'test', tier: 'query' })
   dispose()
   assert.equal(okDeclared.size, 0)
   assert.equal(okTools.size, 0)
+  assert.equal(getArkToolDeclaration('test_ok_tool'), undefined)
 })
 
 // ---------------- 熔斷訊息 / 診斷 ----------------

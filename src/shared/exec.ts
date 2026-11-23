@@ -22,14 +22,18 @@ export function run(bin: string, args: readonly string[], opts: ExecOptions = {}
   const maxBytes = opts.maxBytes ?? 32 * 1024 * 1024
   return new Promise(resolve => {
     let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const out: Buffer[] = []
     let outLen = 0
     let err = ''
     let timedOut = false
-    // timer 必須先宣告：spawn 同步拋錯時 finish() 會在 setTimeout 之前被呼叫，
-    // 原本寫在後面的 const timer 會踩 TDZ（Cannot access 'timer' before initialization）。
-    let timer: NodeJS.Timeout | undefined
-    const finish = (r: ExecResult) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r) } }
+    const finish = (r: ExecResult) => {
+      if (!settled) {
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        resolve(r)
+      }
+    }
     let child
     try {
       child = spawn(bin, args, { shell: false, env: opts.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], signal: opts.signal })

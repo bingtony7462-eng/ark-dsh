@@ -108,7 +108,8 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ### 截圖方式與 Windows 執行路徑限制（P1 前要決定）
 
-- **截圖**：Windows 用 PowerShell + Win32 `PrintWindow`（只讀，不送任何點擊/按鍵）。若硬體加速導致截到全黑畫面，`ark_status` 會如實回報「畫面全黑」，不會假裝成功。台服 PC 版有 ACE 反作弊，P0 只讀畫面；之後若要送輸入，風險需自行評估。
+- **截圖**：Windows 用 PowerShell + Win32 `PrintWindow`（強制 UTF-8 輸出，並自動濾除官方啟動器的 640×480 隱藏佔位視窗；只讀畫面，不送任何點擊/按鍵）。
+- **管理員權限（ACE 提權）**：台服官方 PC 版帶 ACE 反作弊並以管理員權限運行；若 dsh 或 PowerShell 不是以系統管理員身分啟動，`PrintWindow` 會回傳 `false`，此時插件會明確提示請以系統管理員身分啟動。若提權後硬體加速仍導致截到全黑畫面，`ark_status` 會如實回報「畫面全黑」，不會假裝成功。P0 只讀畫面；之後若要送輸入，風險需自行評估。
 - **P1 執行路徑**：**maa-cli 穩定版還不支援連接 PC 客戶端**（PR #543 / #575 尚未合併），所以 `ark_status.maa.execution_path` 在 `win32` 會如實回報 `blocked`。進入 P1 前請三選一：
   - **A. MuMu 12 + ADB**：在 Windows 裝 MuMu 12 跑台服 Android 版（MAA 官方推薦、最穩）。
   - **B. 自建 MaaCore 橋接**：`ark-maa` 直接載入 `MaaCore.dll` 呼叫 `AsstAttachWindow`（不經 maa-cli，需較多實機測試）。
@@ -118,10 +119,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## P1：ark-guard 護欄（已實作，預設未武裝）
 
-- **宣告式門禁**：作用域＝「`ark_` 前綴 或 已宣告」。域外工具放行；`ark_` 前綴但未宣告 → deny（fail-closed）；唯讀只認 guard 內寫死白名單，模組自報 `readOnly` 一律忽略。
+- **宣告式門禁（tier）**：所有 ark 工具都必須走 `registerArkTool(ctx, { module, tier }, definition)`（先宣告、後註冊；掃描測試會用 AST 擋住直接 `ctx.tools.register`）。guard 依 tier 判定：`query`/`configure` 免武裝直接放行；`action`/`approval` 未武裝一律 deny、武裝後走資源上限/熔斷（`approval` 另外回 `ask`）。作用域＝「`ark_` 前綴 或 已宣告」：域外工具放行；`ark_` 前綴但未宣告 → deny（fail-closed）。模組自報 `readOnly` 一律忽略；舊的硬編唯讀白名單只保留給「沒有 tier 的宣告」當 legacy fallback，新工具一律靠 tier。
+- **`capabilities` 由 guard 決定**：`ark_status.capabilities` 只看 guard 是否武裝——載入但未武裝必須是 `query_only`，不會因為「guard 有載入」就謊報 `guarded`。
 - **資源硬上限**：碎石預設 0（無批准通道）、理智藥每日上限預設 0（帳本落盤，記不到帳就不放行）、公招/抽卡列敏感工具。
 - **熔斷**：連續失敗/逾時達門檻即停。
-- **稽核**：`guard/startup.jsonl`（每次開機寫設定指紋）、`guard/bypass-*.jsonl`（逃生門）、`guard/denied-*.jsonl`、`guard/approvals-*.jsonl`。
+- **稽核**：`guard/startup.jsonl`（每次開機寫設定指紋）、`guard/bypass-*.jsonl`（逃生門）、`guard/approvals-*.jsonl`、`guard/notifications-*.jsonl`、`guard/medicine-ledger.json`。
 - **武裝**：需要人在設定裡同時給 `armed: true` 與 `approver`（白名單只接受 `local-human`）；武裝會寫稽核並在 `ark_status` 亮旗。工具面沒有 arm 能力。
 - **逃生門**：`guard.enabled=false` 或 `ARK_GUARD_DISABLED=1` 只降級成「唯讀放行」，不整體 allow，並寫稽核＋發 `critical` 通知。
 
@@ -168,3 +170,12 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 8. maa-dsh-skill 預設基建 `replenish = true`（自動補貨源石碎片，會花資源）。依 v1.1 紅線 4，P1 預設會關掉，需授權才開。
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
+
+## 測試狀態（v0.1.2 + P1 guard 合併後實測，Windows / Node 24）
+
+`npm test`：60 項 — 60 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+
+- `test/p1-guard.test.ts`（30 項）：宣告式門禁、tier（query/configure 放行；action/approval 未武裝 deny）、資源上限、熔斷、稽核、逃生門降級、AST 單一入口掃描、半套狀態。
+- `test/plug-and-play.test.ts`：`registerArkTool` 宣告表契約（未武裝 `capabilities=query_only`、query/configure 放行、action 與未宣告 ark 工具 fail-closed）。
+- Windows 相關：`selectWindow` 佔位窗、`PS_SCAN/PS_CAPTURE` UTF-8、非管理員提示、`exec.run` 同步拋錯不踩 TDZ。
+- 假 adb / 假 maa 是 `test/fixtures/*.mjs`（Node 替身，零網路、不碰真機），透過 `src/shared/command.ts` 以 `node + 腳本` spawn。

@@ -2,9 +2,10 @@
  * ark-guard：P1 護欄。資源硬上限（碎石恆 0、理智藥每日上限）、熔斷、權限門禁、通知。
  *
  * 四件事在這裡被程式擋死，不靠呼叫方自律：
- * 1. 宣告式門禁（只鎖 ark 自己註冊的工具）：只認 core 的宣告表（插件 apply 時 declareTools({name, source})）；
- *    不在宣告表 → 不歸 guard 管（allow）；唯讀由 guard 內部白名單（GATE_READ_ONLY_WHITELIST）決定，
- *    模組自報 readOnly 一律忽略。「ark 工具漏宣告」由測試守（宣告表必須等於 registry 裡的 ark 工具集合）。
+ * 1. 宣告式門禁（只鎖 ark 自己註冊的工具）：只認 ark-core 的宣告表（registerArkTool 寫入 name/source/tier）。
+ *    域外工具（未宣告且非 ark 前綴）不歸 guard 管；ark 前綴但漏宣告 → fail-closed deny；
+ *    tier=query/configure 免武裝直接放行；tier=action/approval 未武裝 deny、武裝後走門禁（approval 另外回 ask）。
+ *    舊的硬編唯讀白名單只留作「沒有 tier 的宣告」的 legacy fallback，新工具一律靠 tier。
  * 2. 碎石：任何已宣告的非唯讀工具帶 stone > 0 一律 deny，沒有批准通道（紅線）。
  * 3. 理智藥：每日帳本落盤，超過上限直接 deny，且記不到帳就不放行。
  * 4. 權限門禁：敏感操作走 dsh 的 tools/pre-execute waterfall 回 'ask'；沒有 approval 服務時

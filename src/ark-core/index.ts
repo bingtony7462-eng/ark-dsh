@@ -10,8 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { ArkStore } from './store.ts'
-import { callerSource, registerArkToolWithHost } from './register-tool.ts'
-import { jsonRender, openObject, asJson } from '../shared/tool-helpers.ts'
+import { jsonRender, openObject, asJson, registerArkTool as registerArkToolShared, type ArkToolTier } from '../shared/tool-helpers.ts'
 import type { ArkGuard } from '../ark-guard/index.ts'
 
 export type Server = 'cn' | 'tw' | 'global' | 'jp' | 'unset'
@@ -40,12 +39,13 @@ export interface PersistedPrefs {
 export interface ModuleInfo { stage: string; implemented: boolean; note?: string }
 
 /**
- * 工具宣告：模組只能宣告「這個工具是我註冊的」（名稱 + 來源），不能宣告權限等級。
- * 是否唯讀由 ark-guard 內部白名單決定；宣告帶 readOnly 會被忽略並記錄。
+ * 工具宣告：模組只能宣告「這個工具是我註冊的」（名稱 + 來源 + 權限層級 tier）。
+ * tier 由宣告的模組在 registerArkTool 提供，ark-guard 依 tier 決定放行或門禁；
+ * readOnly 之類的權限自報一律忽略並記錄（唯讀與否由 guard 決定）。
  */
-export interface ToolDeclaration { name: string; source: string }
+export interface ToolDeclaration { name: string; source: string; tier?: ArkToolTier }
 
-export interface DeclaredTool { name: string; source: string; declared_at: string }
+export interface DeclaredTool { name: string; source: string; tier?: ArkToolTier; declared_at: string }
 
 /** 其他模組回報自身狀態給 ark_status 用的介面（由各服務實作）。 */
 export interface StatusProvider { status(signal: AbortSignal): Promise<Record<string, unknown>> }
@@ -129,7 +129,7 @@ export class ArkCore extends Service {
     return () => { this.modules.delete(name) }
   }
 
-  /** 宣告「這個工具是誰註冊的」。只收 name + source；readOnly 之類的權限自報一律忽略並記錄。 */
+  /** 宣告「這個工具是誰註冊的、屬於哪個 tier」。readOnly 之類的權限自報一律忽略並記錄。 */
   declareTools(decls: readonly ToolDeclaration[]): () => void {
     const added: { name: string; entry: DeclaredTool }[] = []
     for (const raw of decls) {
@@ -142,11 +142,11 @@ export class ArkCore extends Service {
         this.ignoredReadOnlyClaims.push({ name, source, claim: decl.readOnly, at: new Date().toISOString() })
         this.store.log(this.bootId, 'ark-core', 'read_only_claim_ignored', { tool: name, source, claim: decl.readOnly })
       }
-      const entry: DeclaredTool = { name, source, declared_at: new Date().toISOString() }
+      const entry: DeclaredTool = { name, source, ...(decl.tier ? { tier: decl.tier } : {}), declared_at: new Date().toISOString() }
       this.toolDeclarations.set(name, entry)
       added.push({ name, entry })
     }
-    if (added.length) this.store.log(this.bootId, 'ark-core', 'tool_declared', { tools: added.map(a => ({ name: a.name, source: a.entry.source })) })
+    if (added.length) this.store.log(this.bootId, 'ark-core', 'tool_declared', { tools: added.map(a => ({ name: a.name, source: a.entry.source, tier: a.entry.tier ?? null })) })
     return () => {
       for (const a of added) if (this.toolDeclarations.get(a.name) === a.entry) this.toolDeclarations.delete(a.name)
     }
@@ -160,16 +160,12 @@ export class ArkCore extends Service {
   }
 
   /**
-   * ark 工具的唯一註冊入口：先宣告、後註冊（實作與掃描白名單都在 register-tool.ts）。
-   * sourceOverride 給「呼叫端就在 ark-core 自己」的情況用——這時堆疊推導不到來源。
+   * 舊 API 的委派入口：等於 registerArkTool(ctx, { module, tier }, definition)（單一入口在 shared/tool-helpers.ts）。
+   * 新代碼請直接用 shared 的 registerArkTool；這裡留著是為了讓 ctx.ark.registerArkTool 仍然可用。
    */
-  registerArkTool(name: string, definition: ToolDefinition, sourceOverride?: string): () => void {
-    return registerArkToolWithHost(
-      { tools: this.ctx.tools, declareTools: d => this.declareTools(d) },
-      name,
-      definition,
-      sourceOverride ?? callerSource(),
-    )
+  registerArkTool(name: string, definition: ToolDefinition, meta: { module: string; tier: ArkToolTier }): () => void {
+    if (definition.name !== name) throw new TypeError(`registerArkTool：name（${name}）與 definition.name（${definition.name}）不一致`)
+    return registerArkToolShared(this.ctx, { module: meta.module, tier: meta.tier }, definition)
   }
 }
 
@@ -178,8 +174,7 @@ export const statusPlugin = {
   name: 'ark-core-status',
   inject: ['tools', 'ark'] as const,
   apply(ctx: Context) {
-    // 走單一入口：宣告 + 註冊成對（先宣告後註冊）；唯讀與否由 guard 白名單決定。
-    ctx.effect(() => ctx.ark.registerArkTool('ark_status', defineTool({
+    ctx.effect(() => registerArkToolShared(ctx, { module: 'ark-core', tier: 'query' }, defineTool({
       name: 'ark_status',
       description: '明日方舟插件總覽：設定、儲存、MAA、裝置連線與截圖、各模組階段。唯讀，不操作遊戲。支援隨插即用自動偵測。',
       parameters: {
@@ -235,10 +230,9 @@ export const statusPlugin = {
         ark.store.log(runId, 'ark-core', 'status', { device_ok: (deviceStatus as { ok?: boolean }).ok ?? null, guard_loaded: guardLoaded, active_backend: (deviceStatus as { active_backend?: string | null }).active_backend ?? null })
         return asJson(value)
       },
-    }), 'ark-core'))
+    })))
 
-    // ark_configure：只改本機設定（SQLite prefs），完全不碰遊戲畫面；走同一入口（先宣告後註冊）。
-    ctx.effect(() => ctx.ark.registerArkTool('ark_configure', defineTool({
+    ctx.effect(() => registerArkToolShared(ctx, { module: 'ark-core', tier: 'configure' }, defineTool({
       name: 'ark_configure',
       description: '在對話中直接檢視或儲存明日方舟插件設定（伺服器、運行方式、視窗標題、ADB 序號等），立即生效並持久化至本機 SQLite，無需手改 cordis.yml 或重啟 dsh。不操作遊戲。',
       parameters: {
@@ -284,7 +278,7 @@ export const statusPlugin = {
           },
         })
       },
-    }), 'ark-core'))
+    })))
   },
 }
 
@@ -296,3 +290,6 @@ export function apply(ctx: Context, config: ArkCoreConfig) {
   ctx.plugin(ArkCore, config)
   ctx.plugin(statusPlugin)
 }
+
+export { registerArkTool, getArkToolDeclaration, listArkToolDeclarations, type ArkToolMeta, type ArkToolTier } from '../shared/tool-helpers.ts'
+
