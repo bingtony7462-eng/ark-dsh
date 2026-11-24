@@ -30,13 +30,13 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-device | P0 | PlayCover / ADB / Windows PC（win32）後端，支援 `auto` 自動偵測、連線探測、截圖、全黑/單色/低解析度判定 |
 | ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑（含 winget / Homebrew 目錄）、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
-| ark-guide | P2 Phase A+B | `guide_search`：本地作業庫檢索；`guide_import`（tier=configure）：整批驗證後寫入 `dataDir/guides/` |
+| ark-guide | P2 Phase A+B+L2 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取） |
 | ark-box | P2 Phase A | `box_import`（tier=configure，只寫本機 ArkStore）+ `box_query`（tier=query）；資料由使用者貼上/指定檔案 |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
 | ark-planner | P2 | 佔位（Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊十一個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`。
+對外註冊十二個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`。
 全部是 query / configure 類；**沒有任何會戰鬥、消費、點擊或往遊戲視窗送輸入的工具**（P2 硬約束，連測試用都沒有）。
 
 `ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
@@ -49,7 +49,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - **ark-box**：帳號倉庫沒有已驗證的公開來源，且不該由插件自行抓取；只接受使用者匯入的 JSON
   （`box_import` 貼上或指定本機檔案），寫進 ArkStore SQLite（key `ark.box.roster`）。
   未匯入時 `box_query` 回 `todo:true`。
-- 兩個模組都**沒有**網路請求、沒有臆造端點；L2 遠端作業檢索（依關卡搜作業）與自動化匯出來源都還沒做。
+- 兩個模組的本地檢索/匯入都**沒有**網路請求；L2 遠端檢索要另外呼叫 guide_search_remote（見下節）。
 
 ### P2 Phase B 資料來源決策（copilot：只校驗/計算/歸因，絕不執行）
 
@@ -61,6 +61,21 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - **copilot_diagnose**：只讀「使用者貼上的 log／本機 log 檔／`<dataDir>/logs/*.jsonl` 最新一份」做歸因；
   結構化 JSONL（ark-dsh 自己的日誌）是實測過的格式，MAA 原始 log 的文字規則屬 best-effort（報告會標明）。
 - **guide_import**：與 box_import 對稱；整批驗證、壞資料整批拒絕、不半套寫入，寫入 `dataDir/guides/`。
+
+### L2 遠端作業檢索（`guide_search_remote`）：先探測，再實作
+
+探測紀錄（2026-11-24，實際請求與回應樣本）見 [`docs/copilot-search-probe.md`](docs/copilot-search-probe.md)。
+結論：`GET https://prts.maa.plus/copilot/query?page=N&limit=M` 可用（分頁有效），
+但 **`stage` / `level` / `keyword` 等參數全部被忽略**（total 永遠 45070、第一頁不變），站方**沒有關卡搜尋端點**；
+`POST /copilot/query` → 405、`/copilot/search` 與 `/copilot/list` → 401（需登入）。
+
+因此工具做成「分頁掃描（預設 4 頁 × 50 筆）→ 客戶端用 `content.stage_name` 過濾 → 可寫本地快取」，
+並且**誠實回報掃描範圍**：輸出一定帶 `scanned`（頁數/筆數/停止原因）、`total_available`、`note`（只掃最近 N 筆，舊作業不會出現）。
+- 固定 8 秒逾時；逾時／非 200／壞 JSON 一律 `{ ok:false, todo:true, reason }`，不吞錯、不編資料。
+- 只送 `page` / `limit`，**不送 box/log 等使用者資料**。
+- 結果寫入 `dataDir/guides/remote-<stage>-<hash>.json`（同一鍵覆寫同一檔、預設 6 小時 TTL；可被本地 `guide_search` 離線檢索）；
+  `cache:false` 可強制重抓且不寫檔。
+- 探測腳本：`scripts/probe-copilot-search.mjs`、`scripts/probe-copilot-query-params.mjs`（只做 GET、可重複執行、輸出 JSON）。
 
 ---
 
@@ -196,9 +211,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard + P2 Phase A/B，Windows / Node 24 實測）
+## 測試狀態（v0.1.2 + P1 guard + P2 Phase A/B + L2 遠端檢索，Windows / Node 24 實測）
 
-`npm test`：80 項 — 80 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：89 項 — 89 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+
+- `test/p2-remote-guide.test.ts`（9 項）：遠端分頁掃描＋客戶端 stage 過濾、請求只帶 page/limit、逾時／4xx／壞 JSON 三種失敗都回 todo、無命中回空並說明掃描量、快取命中不重抓、cache=false 不寫檔不堆檔、失敗不寫快取、tier=query 與 schema 校驗。**測試全程注入 fetcher，不打真網路。**
 
 - `test/p2-copilot.test.ts`（10 項）：copilot 三工具未武裝可呼叫、校驗不改資料、dry-run 摘要與 box 比對、JSONL/文字 log 歸因排序、缺 log 回 todo、參數 schema 校驗、原始碼不呼叫外部程序。
 - `test/temp-cleanup.test.ts`（2 項）：boot 建的 dataDir 在 dispose 後消失；沙箱 TEMP 內跑一輪 boot+dispose 不留任何 ark-* 殘留。

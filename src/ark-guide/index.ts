@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { asJson, jsonRender, registerArkTool } from '../shared/tool-helpers.ts'
 import { GUIDE_FORMAT, GUIDE_HOW_TO_IMPORT, loadGuides, normalizeGuideEntries, searchGuides } from './library.ts'
+import { cacheFileName, readRemoteCache, searchRemoteGuides, toGuideEntries, writeRemoteCache } from './remote.ts'
 import type {} from '../ark-core/index.ts'
 
 const nullableString = { oneOf: [{ type: 'string' }, { type: 'null' }] } as const
@@ -69,6 +70,43 @@ const importOutputSchema = {
   },
 } as const
 
+const nullableNumber = { oneOf: [{ type: 'number' }, { type: 'null' }] } as const
+
+const remoteMatchSchema = {
+  type: 'object',
+  additionalProperties: true,
+  properties: {
+    id: { type: 'number', required: true },
+    stage_name: { type: 'string', required: true },
+    title: nullableString,
+    uploader: nullableString,
+    views: nullableNumber,
+    upload_time: nullableString,
+    opers: { type: 'array', items: { type: 'string' } },
+    actions: nullableNumber,
+  },
+} as const
+
+const remoteOutput = {
+  type: 'object',
+  additionalProperties: true,
+  properties: {
+    ok: { type: 'boolean', required: true },
+    todo: { type: 'boolean', required: true },
+    reason: nullableString,
+    cached: { type: 'boolean' },
+    endpoint: { type: 'string' },
+    stage: { type: 'string' },
+    keyword: nullableString,
+    matches: { type: 'array', items: remoteMatchSchema },
+    scanned: { type: 'object', additionalProperties: true },
+    total_available: nullableNumber,
+    fetched_at: { type: 'string' },
+    note: nullableString,
+    cache: { type: 'object', additionalProperties: true },
+  },
+} as const
+
 function reply(value: unknown): never { return asJson(value) as never }
 
 export const name = 'ark-guide'
@@ -78,7 +116,7 @@ export function apply(ctx: Context) {
   ctx.effect(() => ctx.ark.registerModule('ark-guide', {
     stage: 'P2',
     implemented: true,
-    note: `L1 本地作業庫：guide_search（查詢）+ guide_import（匯入 dataDir/guides/*.json，格式 ${GUIDE_FORMAT}）；L2 遠端檢索端點未驗證、未實作`,
+    note: `L1 本地作業庫（dataDir/guides/*.json）：guide_search + guide_import；L2 遠端檢索：guide_search_remote（分頁掃描+客戶端關卡過濾+本地快取；站方無關卡篩選端點，見 docs/copilot-search-probe.md）`,
   }))
 
   ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'query' }, defineTool({
@@ -176,6 +214,69 @@ export function apply(ctx: Context) {
       }
       ctx.ark.store.log(ctx.ark.newRunId(), 'ark-guide', 'guide_imported', { file, count: normalized.entries.length })
       return reply({ ok: true, todo: false, reason: null, imported: normalized.entries.length, file, format: GUIDE_FORMAT })
+    },
+  })))
+
+  // L2 遠端檢索：站方沒有關卡篩選（實測 stage 參數被忽略），所以是「分頁掃描 + 客戶端過濾」。
+  // 詳細探測紀錄見 docs/copilot-search-probe.md；任何失敗都回 todo:true，不吞錯、不編資料。
+  ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'query' }, defineTool({
+    name: 'guide_search_remote',
+    description: '遠端作業檢索（prts.maa.plus）：分頁掃描最近作業、在客戶端用 stage_name 過濾（站方沒有關卡篩選端點），可寫本地 guides 快取。只送 page/limit，不送 box/log。逾時 8 秒。',
+    parameters: {
+      stage: { type: 'string', description: '關卡名稱（比對作業的 stage_name，例如 "1-7"、"CE-5"）' },
+      keyword: { type: 'string', description: '選填：再用關鍵字比對標題／上傳者' },
+      limit: { type: 'number', description: '最多回傳幾筆（預設 20，上限 50）' },
+      max_pages: { type: 'number', description: '最多掃幾頁（預設 4，上限 20）；每頁預設 50 筆' },
+      page_size: { type: 'number', description: '每頁筆數（預設 50，上限 100）' },
+      cache: { type: 'boolean', description: '是否讀寫本地快取（預設 true）；false = 強制重抓且不寫檔' },
+      cache_ttl_ms: { type: 'number', description: '快取有效期（毫秒，預設 6 小時）' },
+    },
+    output: { schema: remoteOutput, render: jsonRender },
+    async execute(args) {
+      const stage = args.stage?.trim()
+      if (!stage) return reply({ ok: false, todo: false, reason: '請給 stage（例如 "1-7"）；站方沒有全站搜尋，必須用關卡過濾' })
+      const keyword = args.keyword?.trim() || null
+      const dir = join(ctx.ark.config.dataDir, 'guides')
+      const file = cacheFileName(stage, keyword)
+      const cacheOn = args.cache !== false
+      const ttl = Math.max(0, Math.min(7 * 24 * 3600 * 1000, Math.trunc(args.cache_ttl_ms ?? 6 * 3600 * 1000)))
+
+      if (cacheOn) {
+        const cached = readRemoteCache(join(dir, file), ttl)
+        if (cached) {
+          return reply({
+            ok: true, todo: false, reason: null, cached: true,
+            endpoint: cached.meta.endpoint, stage, keyword: cached.meta.keyword,
+            matches: cached.meta.matches,
+            scanned: { pages: 0, items: 0, stopped_by: 'cache' },
+            total_available: cached.meta.total_available,
+            fetched_at: cached.meta.fetched_at,
+            note: '來自本地快取（沒有發出網路請求）；要強制重抓請帶 cache:false',
+            cache: { file, ttl_ms: ttl, written: false },
+          })
+        }
+      }
+
+      const result = await searchRemoteGuides({
+        stage,
+        keyword: keyword ?? undefined,
+        limit: args.limit,
+        maxPages: args.max_pages,
+        pageSize: args.page_size,
+      })
+      if (!result.ok) {
+        return reply({ ...result, cached: false, cache: { file, ttl_ms: ttl, written: false } })
+      }
+
+      let cachePath: string | null = null
+      if (cacheOn) {
+        try { cachePath = writeRemoteCache(dir, file, result, toGuideEntries(result)) } catch { cachePath = null }
+      }
+      return reply({
+        ...result,
+        cached: false,
+        cache: { file, ttl_ms: ttl, written: cachePath !== null, path: cachePath },
+      })
     },
   })))
 }
