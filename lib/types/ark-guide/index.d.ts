@@ -1,7 +1,10 @@
 /**
- * ark-guide：階段鎖定的佔位插件（P2 實作）。
- * 目前不註冊任何工具、不提供任何服務；可在 cordis.yml 單獨啟用/停用。
- * 內容：L1/L2 作業檢索（L3/L4 屬 P5）
+ * ark-guide：L1 本地作業庫檢索（唯讀）。P2 Phase A。
+ *
+ * 資料來源決策：不連 MAA 作業站 / B 站 / prts（端點未經驗證，規格書要求先探測再寫正式邏輯），
+ * 只讀使用者自己匯入的 `<dataDir>/guides/*.json`（格式見 library.ts 的 GUIDE_HOW_TO_IMPORT）。
+ * 沒有檔案時回 { ok:false, todo:true, reason, how_to_import }，不假裝有資料。
+ * 本模組只註冊 tier=query 的工具，不會往遊戲視窗送任何輸入。
  */
 import type { Context } from '@deepseek-ai/cordis';
 export declare const name = "ark-guide";

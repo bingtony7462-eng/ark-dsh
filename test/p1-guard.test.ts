@@ -432,10 +432,10 @@ test('guard 取圖基準：luma/stddev 差 ≤0.1 且檔案大小差 <0.5% 才�
   assert.equal(statsOf({ mean_luma: null, luma_stddev: null }, 1000), null, '解不開的圖不給統計值，不猜')
 })
 
-test('guard 無法自我武裝：工具面只有 ark_status / ark_configure / ark_screenshot / maa_probe，沒有任何 arm/unarm/enable/disable 類工具', async () => {
+test('guard 無法自我武裝：工具面只有查詢/設定類工具（含 guide/box），沒有任何 arm/unarm/enable/disable 類工具', async () => {
   const b = await boot({ runtime: 'unset', guard: ARMED })
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
-  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'maa_probe'])
+  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'guide_search', 'maa_probe'])
   assert.deepEqual(names.filter(n => /guard|arm|unarm|enable|disable|approv|grant/i.test(n)), [], '不得有武裝／授權類工具')
 
   // 就算模型硬叫這些名字，也只會得到「未知工具」，不會有任何武裝效果
@@ -571,15 +571,18 @@ test('guard 宣告式門禁：所有由 ark 插件註冊的工具都必須出現
   const registered = b.ctx.tools.schemas().map(s => s.name).sort()
   const declared = [...b.ctx.ark.toolDeclarations.keys()].sort()
   assert.deepEqual(declared, registered, '有工具註冊了卻沒宣告 → 宣告式門禁會漏掉它')
-  assert.equal(registered.length, 4)
+  assert.equal(registered.length, 7)
 
-  // tier 契約：query / configure / query / query（上游 v0.1.2 的 tier 設計）
+  // tier 契約：查詢類 query、設定類 configure
   const tiers = Object.fromEntries([...b.ctx.ark.toolDeclarations.values()].map(d => [d.name, d.tier]))
   assert.deepEqual(tiers, {
     ark_status: 'query',
     ark_configure: 'configure',
     ark_screenshot: 'query',
     maa_probe: 'query',
+    guide_search: 'query',
+    box_import: 'configure',
+    box_query: 'query',
   })
   assert.deepEqual(getArkToolDeclaration('ark_configure'), { name: 'ark_configure', module: 'ark-core', tier: 'configure' })
   await b.dispose()
@@ -815,11 +818,11 @@ test('guard 設定與摘要：預設不武裝、碎石欄位為 0、時區帳本
   assert.equal(summary.limits.stone_allowance, 0)
   assert.equal(summary.limits.medicine.daily_limit, 0)
   assert.equal(summary.limits.medicine.timezone, TZ)
-  // 宣告式門禁：四個免武裝工具由各自的插件宣告進 core 的宣告表
+  // 宣告式門禁：免武裝工具（query/configure）由各自的插件宣告進 core 的宣告表
   const declared = summary.declarations.tools.map((t: any) => t.name).sort()
-  assert.deepEqual(declared, ['ark_configure', 'ark_screenshot', 'ark_status', 'maa_probe'])
+  assert.deepEqual(declared, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'guide_search', 'maa_probe'])
   assert.deepEqual(summary.declarations.read_only_whitelist, ['ark_status', 'ark_configure', 'ark_screenshot', 'maa_probe'])
-  assert.equal(summary.declarations.count, 4)
+  assert.equal(summary.declarations.count, 7)
   assert.equal(b.ctx.arkGuard.capabilities, 'query_only')
   assert.equal(stableJson({ b: 1, a: [2] }), '{"a":[2],"b":1}', '參數摘要的鍵要排序，跨次呼叫才穩定')
   await b.dispose()

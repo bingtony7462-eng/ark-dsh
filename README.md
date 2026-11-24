@@ -22,7 +22,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 
 ---
 
-## 目前階段：P0 環境 + P1 護欄（程式碼完成，等待實機驗收）
+## 目前階段：P0 環境 + P1 護欄 + P2 Phase A（guide/box 查詢類）
 
 | 模組 | 階段 | 狀態 |
 |---|---|---|
@@ -30,12 +30,25 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-device | P0 | PlayCover / ADB / Windows PC（win32）後端，支援 `auto` 自動偵測、連線探測、截圖、全黑/單色/低解析度判定 |
 | ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑（含 winget / Homebrew 目錄）、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
-| ark-box / ark-guide / ark-copilot / ark-planner | P2 | 佔位 |
+| ark-guide | P2 Phase A | `guide_search`：本地作業庫檢索（`dataDir/guides/*.json`，使用者自行匯入；L1） |
+| ark-box | P2 Phase A | `box_import`（tier=configure，只寫本機 ArkStore）+ `box_query`（tier=query）；資料由使用者貼上/指定檔案 |
+| ark-copilot / ark-planner | P2 | 佔位（Phase B / Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外只註冊四個安全工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`。沒有任何會戰鬥、消費或點擊遊戲畫面的工具。
+對外註冊七個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`box_import`、`box_query`。
+全部是 query / configure 類；**沒有任何會戰鬥、消費、點擊或往遊戲視窗送輸入的工具**（P2 Phase A 硬約束）。
 
-`ark-guard` 載入後，唯讀白名單（`ark_status` / `ark_configure` / `ark_screenshot` / `maa_probe`）永遠可呼叫；其餘 `ark_*` 工具在武裝前一律 deny。
+`ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
+
+### P2 Phase A 資料來源決策（沒有實據就不假裝）
+
+- **ark-guide**：不連 MAA 作業站 / B 站 / prts（端點未經驗證，規格書要求先探測再用），只讀
+  `<dataDir>/guides/*.json`（自訂 `ark-guide/1` 格式，見 `src/ark-guide/library.ts`）。沒有檔案時回
+  `{ ok:false, todo:true, reason, how_to_import }`，不假裝有資料。
+- **ark-box**：帳號倉庫沒有已驗證的公開來源，且不該由插件自行抓取；只接受使用者匯入的 JSON
+  （`box_import` 貼上或指定本機檔案），寫進 ArkStore SQLite（key `ark.box.roster`）。
+  未匯入時 `box_query` 回 `todo:true`。
+- 兩個模組都**沒有**網路請求、沒有臆造端點；L2 遠端作業檢索（依關卡搜作業）與自動化匯出來源都還沒做。
 
 ---
 
@@ -171,10 +184,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard 合併後實測，Windows / Node 24）
+## 測試狀態（v0.1.2 + P1 guard + P2 Phase A，Windows / Node 24 實測）
 
-`npm test`：60 項 — 60 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：67 項 — 67 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
+- `test/p2-guide-box.test.ts`（7 項）：guide/box 未武裝可呼叫、缺資料回 todo、本地 JSON 檢索、box 匯入/查詢/重啟保留、壞格式不寫入、參數型別 schema 校驗。
 - `test/p1-guard.test.ts`（30 項）：宣告式門禁、tier（query/configure 放行；action/approval 未武裝 deny）、資源上限、熔斷、稽核、逃生門降級、AST 單一入口掃描、半套狀態。
 - `test/plug-and-play.test.ts`：`registerArkTool` 宣告表契約（未武裝 `capabilities=query_only`、query/configure 放行、action 與未宣告 ark 工具 fail-closed）。
 - Windows 相關：`selectWindow` 佔位窗、`PS_SCAN/PS_CAPTURE` UTF-8、非管理員提示、`exec.run` 同步拋錯不踩 TDZ。
