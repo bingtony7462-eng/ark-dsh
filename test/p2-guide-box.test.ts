@@ -29,14 +29,15 @@ test('P2 Phase A：ark-guide 未武裝可呼叫；作業庫不存在時回 todo:
     assert.ok(Array.isArray(v.how_to_import) && v.how_to_import.length >= 3, '要附匯入方式')
     assert.equal(v.data_source.kind, 'local_files')
 
-    // 沒有輸入類工具：不得出現 tap/swipe/fight/startup/closedown 之類
+    // 沒有 arm/授權類工具；執行/批准類另有專屬測試（P3），這裡只確認沒有武裝入口
     const names = b.ctx.tools.schemas().map(s => s.name)
-    assert.deepEqual(names.filter(n => /tap|swipe|fight|startup|closedown|exec/i.test(n)), [])
+    assert.deepEqual(names.filter(n => /guard|arm|unarm|enable|disable|approv|grant/i.test(n)), [])
     assert.ok(ARK_TOOLS.every(n => names.includes(n)))
 
-    // tier 只能是 query 或 configure（Phase A 硬約束）
+    // tier 只能是 query / configure / action / approval（不再有裸註冊）
     const tiers = [...b.ctx.ark.toolDeclarations.values()].map(d => d.tier)
-    assert.deepEqual([...new Set(tiers)].sort(), ['configure', 'query'])
+    assert.deepEqual([...new Set(tiers)].sort(), ['action', 'approval', 'configure', 'query'])
+    assert.ok(tiers.includes('query') && tiers.includes('configure'))
 
     // 模組狀態已更新
     const modules = (await b.call('ark_status')).value as any

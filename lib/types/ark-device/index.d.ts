@@ -52,6 +52,15 @@ export declare const toolsPlugin: {
     inject: readonly ["tools", "arkDevice", "ark"];
     apply(ctx: Context): void;
 };
+/**
+ * 座標輸入工具（tier=approval）：只有 adb 後端能用；武裝後還要人工批准，
+ * 未武裝一律被 ark-guard deny。測試以 DEVICE_INPUT_OVERRIDES.runner 注入，絕不真的 adb。
+ */
+export declare const inputPlugin: {
+    name: string;
+    inject: readonly ["tools", "arkDevice", "ark"];
+    apply(ctx: Context): void;
+};
 export declare const name = "ark-device";
 export declare const inject: string[];
 export declare const Config: z<ArkDeviceConfig>;

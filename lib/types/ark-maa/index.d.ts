@@ -44,7 +44,7 @@ export declare class ArkMaa extends Service {
 }
 export declare const toolsPlugin: {
     name: string;
-    inject: readonly ["tools", "arkMaa"];
+    inject: readonly ["tools", "arkMaa", "ark"];
     apply(ctx: Context): void;
 };
 export declare const name = "ark-maa";

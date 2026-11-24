@@ -140,8 +140,8 @@ test('guard 資源上限：碎石恆 0——物件鍵、巢狀設定、argv 陣�
 
   const b = await boot({ runtime: 'unset', guard: ARMED })
   let calls = 0
-  await withFake(b, 'maa_fight', async () => { calls++; return { ok: true } })
-  const r = await b.call('maa_fight', { stage: '1-7', stone: 1 })
+  await withFake(b, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const r = await b.call('maa_fake_action', { stage: '1-7', stone: 1 })
   assert.equal(r.isError, true)
   assert.match(failureMessage(r), /\[ark-guard:stone\]/)
   assert.match(failureMessage(r), /碎石恆 0/)
@@ -157,10 +157,10 @@ test('guard 資源上限：理智藥超過每日上限即拒，帳本跨重啟�
   const dataDir = makeTempDir('ark-data-medicine-')
   const b1 = await boot({ runtime: 'unset', dataDir, guard: { ...ARMED, medicineDailyLimit: 2 } })
   let calls = 0
-  await withFake(b1, 'maa_fight', async () => { calls++; return { ok: true } })
-  const ok = await b1.call('maa_fight', { stage: 'CE-5', medicine: 2 })
+  await withFake(b1, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const ok = await b1.call('maa_fake_action', { stage: 'CE-5', medicine: 2 })
   assert.equal(ok.isError, false, JSON.stringify(ok))
-  const over = await b1.call('maa_fight', { stage: 'CE-5', medicine: 1 })
+  const over = await b1.call('maa_fake_action', { stage: 'CE-5', medicine: 1 })
   assert.equal(over.isError, true)
   assert.match(failureMessage(over), /\[ark-guard:medicine-limit\]/)
   assert.match(failureMessage(over), /每日上限 2 支/)
@@ -174,8 +174,8 @@ test('guard 資源上限：理智藥超過每日上限即拒，帳本跨重啟�
   const b2 = await boot({ runtime: 'unset', dataDir, guard: { ...ARMED, medicineDailyLimit: 2 } })
   const restored = (b2.ctx.arkGuard.summary() as any).limits.medicine.used_today
   assert.equal(restored, 2, '重啟後當日用量必須還在（帳本落盤）')
-  await withFake(b2, 'maa_fight', async () => ({ ok: true }))
-  const again = await b2.call('maa_fight', { medicine: 1 })
+  await withFake(b2, 'maa_fake_action', async () => ({ ok: true }))
+  const again = await b2.call('maa_fake_action', { medicine: 1 })
   assert.equal(again.isError, true)
   assert.match(failureMessage(again), /medicine-limit/)
   await b2.dispose()
@@ -195,11 +195,11 @@ test('guard 資源上限：帳本寫不進去就鎖死用藥（記不到帳不�
   writeFileSync(join(dataDir, 'guard'), '我是檔案，不是目錄')   // 讓 guard 目錄建不起來
   const b = await boot({ runtime: 'unset', dataDir, guard: { ...ARMED, medicineDailyLimit: 5 } })
   let calls = 0
-  await withFake(b, 'maa_fight', async () => { calls++; return { ok: true } })
-  const first = await b.call('maa_fight', { medicine: 1 })
+  await withFake(b, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const first = await b.call('maa_fake_action', { medicine: 1 })
   assert.equal(first.isError, false, '第一次呼叫本身的用藥請求仍由上限把關')
   assert.equal((b.ctx.arkGuard.summary() as any).limits.medicine.ledger_ok, false)
-  const second = await b.call('maa_fight', { medicine: 1 })
+  const second = await b.call('maa_fake_action', { medicine: 1 })
   assert.equal(second.isError, true)
   assert.match(failureMessage(second), /\[ark-guard:medicine-ledger\]/)
   assert.equal(calls, 1, '帳本壞掉後不得再放行用藥')
@@ -211,8 +211,8 @@ test('guard 資源上限：帳本寫不進去就鎖死用藥（記不到帳不�
 test('guard 門禁：未武裝時執行類工具一律 deny，capabilities 仍是 query_only', async () => {
   const b = await boot({ runtime: 'unset', guard: {} })
   let calls = 0
-  await withFake(b, 'maa_fight', async () => { calls++; return { ok: true } })
-  const r = await b.call('maa_fight', { stage: '1-7' })
+  await withFake(b, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const r = await b.call('maa_fake_action', { stage: '1-7' })
   assert.equal(r.isError, true)
   assert.match(failureMessage(r), /\[ark-guard:not-armed\]/)
   assert.equal(calls, 0)
@@ -294,15 +294,15 @@ test('guard 熔斷：同一關連續失敗達門檻 → 停手，訊息可直接
   b.ctx.arkGuard.setNotifier(collecting)
   b.ctx.arkGuard.observeDevice({ active_backend: 'win32', connected: false, error: '找不到標題為「明日方舟」的遊戲視窗（遊戲需先手動啟動）' })
   let calls = 0
-  await withFake(b, 'maa_fight', async () => { calls++; throw new Error('作戰失敗（漏怪 3 隻）') })
+  await withFake(b, 'maa_fake_action', async () => { calls++; throw new Error('作戰失敗（漏怪 3 隻）') })
 
   for (let i = 0; i < 3; i++) {
-    const r = await b.call('maa_fight', { stage: '1-7' })
+    const r = await b.call('maa_fake_action', { stage: '1-7' })
     assert.equal(r.isError, true)
   }
   assert.equal(b.ctx.arkGuard.breaker.isOpen, true)
 
-  const blocked = await b.call('maa_fight', { stage: '1-7' })
+  const blocked = await b.call('maa_fake_action', { stage: '1-7' })
   assert.equal(blocked.isError, true)
   const message = failureMessage(blocked)
   assert.match(message, /\[ark-guard:circuit-open\]/)
@@ -353,8 +353,8 @@ test('guard 熔斷：卡住逾時 → 停手並停止執行', async () => {
   assert.equal(trip.code, 'stall')
   assert.equal(trip.stage, '1-7')
   assert.match(g.transfer(trip)!.message, /卡住 \d+ 秒沒有進展/)
-  await withFake(b, 'maa_fight', async () => ({ ok: true }))
-  const blocked = await b.call('maa_fight', { stage: '1-7' })
+  await withFake(b, 'maa_fake_action', async () => ({ ok: true }))
+  const blocked = await b.call('maa_fake_action', { stage: '1-7' })
   assert.equal(blocked.isError, true)
   assert.match(failureMessage(blocked), /\[ark-guard:circuit-open\]/)
   await b.dispose()
@@ -363,11 +363,11 @@ test('guard 熔斷：卡住逾時 → 停手並停止執行', async () => {
 test('guard 熔斷：同一關重試超過上限 → 不再自動重試', async () => {
   const b = await boot({ runtime: 'unset', guard: { ...ARMED, maxAttemptsPerStage: 2, maxConsecutiveFailures: 99 } })
   let calls = 0
-  await withFake(b, 'maa_fight', async () => { calls++; throw new Error('失敗') })
-  assert.equal((await b.call('maa_fight', { stage: '2-3' })).isError, true)
-  assert.equal((await b.call('maa_fight', { stage: '2-3' })).isError, true)
+  await withFake(b, 'maa_fake_action', async () => { calls++; throw new Error('失敗') })
+  assert.equal((await b.call('maa_fake_action', { stage: '2-3' })).isError, true)
+  assert.equal((await b.call('maa_fake_action', { stage: '2-3' })).isError, true)
   assert.equal(b.ctx.arkGuard.breaker.isOpen, false)
-  const blocked = await b.call('maa_fight', { stage: '2-3' })
+  const blocked = await b.call('maa_fake_action', { stage: '2-3' })
   assert.equal(blocked.isError, true)
   assert.match(failureMessage(blocked), /不再自動重試/)
   assert.match(failureMessage(blocked), /已自動嘗試 2 次（上限 2 次）/)
@@ -378,21 +378,21 @@ test('guard 熔斷：同一關重試超過上限 → 不再自動重試', async 
 test('guard 熔斷：一次成功會清零連續失敗計數（不誤殺）', async () => {
   const b = await boot({ runtime: 'unset', guard: ARMED })
   let mode: 'fail' | 'ok' = 'fail'
-  await withFake(b, 'maa_fight', async () => {
+  await withFake(b, 'maa_fake_action', async () => {
     if (mode === 'fail') throw new Error('失敗')
     return { ok: true }
   })
-  await b.call('maa_fight', { stage: '3-4' })
-  await b.call('maa_fight', { stage: '3-4' })
+  await b.call('maa_fake_action', { stage: '3-4' })
+  await b.call('maa_fake_action', { stage: '3-4' })
   assert.equal(b.ctx.arkGuard.breaker.isOpen, false)
   mode = 'ok'
-  assert.equal((await b.call('maa_fight', { stage: '3-4' })).isError, false)
+  assert.equal((await b.call('maa_fake_action', { stage: '3-4' })).isError, false)
   assert.deepEqual(b.ctx.arkGuard.breaker.counters.consecutive_failures, 0)
   mode = 'fail'
-  await b.call('maa_fight', { stage: '3-4' })
-  await b.call('maa_fight', { stage: '3-4' })
+  await b.call('maa_fake_action', { stage: '3-4' })
+  await b.call('maa_fake_action', { stage: '3-4' })
   assert.equal(b.ctx.arkGuard.breaker.isOpen, false)
-  await b.call('maa_fight', { stage: '3-4' })
+  await b.call('maa_fake_action', { stage: '3-4' })
   assert.equal(b.ctx.arkGuard.breaker.isOpen, true)
   await b.dispose()
 })
@@ -401,8 +401,8 @@ test('guard 熔斷：一次成功會清零連續失敗計數（不誤殺）', as
 
 test('guard 通知：上限觸發時產生結構化事件並落 JSONL（不發任何網路通知）', async () => {
   const b = await boot({ runtime: 'unset', guard: { ...ARMED, medicineDailyLimit: 0 } })
-  await withFake(b, 'maa_fight', async () => ({ ok: true }))
-  const r = await b.call('maa_fight', { medicine: 1 })
+  await withFake(b, 'maa_fake_action', async () => ({ ok: true }))
+  const r = await b.call('maa_fake_action', { medicine: 1 })
   assert.equal(r.isError, true)
   const events = notificationsOf(b.dataDir).filter(e => e.type === 'limit_blocked')
   assert.equal(events.length, 1)
@@ -433,10 +433,10 @@ test('guard 取圖基準：luma/stddev 差 ≤0.1 且檔案大小差 <0.5% 才�
   assert.equal(statsOf({ mean_luma: null, luma_stddev: null }, 1000), null, '解不開的圖不給統計值，不猜')
 })
 
-test('guard 無法自我武裝：工具面只有查詢/設定類工具（含 guide/box），沒有任何 arm/unarm/enable/disable 類工具', async () => {
+test('guard 無法自我武裝：工具面只有查詢/設定/執行/批准四類，沒有任何 arm/unarm/enable/disable 類工具', async () => {
   const b = await boot({ runtime: 'unset', guard: ARMED })
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
-  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_probe'])
+  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'device_swipe', 'device_tap', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_copilot', 'maa_fight', 'maa_probe'])
   assert.deepEqual(names.filter(n => /guard|arm|unarm|enable|disable|approv|grant/i.test(n)), [], '不得有武裝／授權類工具')
 
   // 就算模型硬叫這些名字，也只會得到「未知工具」，不會有任何武裝效果
@@ -572,7 +572,7 @@ test('guard 宣告式門禁：所有由 ark 插件註冊的工具都必須出現
   const registered = b.ctx.tools.schemas().map(s => s.name).sort()
   const declared = [...b.ctx.ark.toolDeclarations.keys()].sort()
   assert.deepEqual(declared, registered, '有工具註冊了卻沒宣告 → 宣告式門禁會漏掉它')
-  assert.equal(registered.length, 13)
+  assert.equal(registered.length, 17)
 
   // tier 契約：查詢類 query、設定類 configure（Phase B 後全部工具都只能是這兩種）
   const tiers = Object.fromEntries([...b.ctx.ark.toolDeclarations.values()].map(d => [d.name, d.tier]))
@@ -590,6 +590,10 @@ test('guard 宣告式門禁：所有由 ark 插件註冊的工具都必須出現
     copilot_diagnose: 'query',
     guide_search_remote: 'query',
     box_find_substitute: 'query',
+    maa_fight: 'action',
+    maa_copilot: 'action',
+    device_tap: 'approval',
+    device_swipe: 'approval',
   })
   assert.deepEqual(getArkToolDeclaration('ark_configure'), { name: 'ark_configure', module: 'ark-core', tier: 'configure' })
   await b.dispose()
@@ -599,9 +603,9 @@ test('guard 宣告式門禁：未宣告的 ark 前綴工具一律 deny（武裝�
   const b = await boot({ runtime: 'unset', guard: ARMED })
   assert.equal(b.ctx.arkGuard.armed, true, '這條要在武裝狀態下驗')
   let calls = 0
-  await withFake(b, 'maa_fight', async () => { calls++; return { ok: true } }, { declare: false })
+  await withFake(b, 'maa_fake_action', async () => { calls++; return { ok: true } }, { declare: false })
 
-  const r = await b.call('maa_fight', { stage: '1-7' })
+  const r = await b.call('maa_fake_action', { stage: '1-7' })
   assert.equal(r.isError, true)
   assert.match(failureMessage(r), /\[ark-guard:undeclared\]/)
   assert.match(failureMessage(r), /未宣告|漏宣告/)
@@ -613,16 +617,16 @@ test('guard 宣告式門禁：已宣告 readOnly=false 的工具，未武裝時 
   // 宣告但不在 guard 唯讀白名單 → 一律視為非唯讀
   let calls = 0
   const unarmed = await boot({ runtime: 'unset', guard: { watchdogIntervalMs: 0 } })
-  await withFake(unarmed, 'maa_fight', async () => { calls++; return { ok: true } })
-  const denied = await unarmed.call('maa_fight', { stage: '1-7' })
+  await withFake(unarmed, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const denied = await unarmed.call('maa_fake_action', { stage: '1-7' })
   assert.equal(denied.isError, true)
   assert.match(failureMessage(denied), /\[ark-guard:not-armed\]/)
   assert.equal(calls, 0)
   await unarmed.dispose()
 
   const armed = await boot({ runtime: 'unset', guard: ARMED })
-  await withFake(armed, 'maa_fight', async () => { calls++; return { ok: true } })
-  const allowed = await armed.call('maa_fight', { stage: '1-7' })
+  await withFake(armed, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const allowed = await armed.call('maa_fake_action', { stage: '1-7' })
   assert.equal(allowed.isError, false, JSON.stringify(allowed))
   assert.equal(calls, 1, '武裝後才放行')
   await armed.dispose()
@@ -687,8 +691,8 @@ test('guard 作用域：未宣告的非 ark 工具（read/write/pwsh 等）一�
 test('guard 逃生門降級：guard.enabled=false 或 ARK_GUARD_DISABLED=1 時只放行唯讀，其餘 ark 工具照樣 deny', async () => {
   let calls = 0
   const b = await boot({ runtime: 'unset', guard: { enabled: false, watchdogIntervalMs: 0 } })
-  await withFake(b, 'maa_fight', async () => { calls++; return { ok: true } })
-  const denied = await b.call('maa_fight', { stage: '1-7' })
+  await withFake(b, 'maa_fake_action', async () => { calls++; return { ok: true } })
+  const denied = await b.call('maa_fake_action', { stage: '1-7' })
   assert.equal(denied.isError, true, '逃生門只降級成唯讀，不得放行非唯讀 ark 工具')
   assert.match(failureMessage(denied), /\[ark-guard:bypass-readonly\]/)
   assert.equal(calls, 0)
@@ -702,7 +706,7 @@ test('guard 逃生門降級：guard.enabled=false 或 ARK_GUARD_DISABLED=1 時�
 
   const bypass = bypassOf(b.dataDir)
   assert.ok(bypass.some(r => r.event === 'guard_bypass_triggered' && r.actor === 'config:guard.enabled=false'), '觸發要留稽核')
-  assert.ok(bypass.some(r => r.event === 'guard_bypassed' && r.tool === 'maa_fight' && r.decision === 'deny'))
+  assert.ok(bypass.some(r => r.event === 'guard_bypassed' && r.tool === 'maa_fake_action' && r.decision === 'deny'))
   assert.ok(bypass.some(r => r.event === 'guard_bypassed' && r.tool === 'ark_status' && r.decision === 'allow'))
   const events = notificationsOf(b.dataDir).filter(e => e.type === 'guard_bypass')
   assert.equal(events.length, 1, '逃生門觸發要發一筆通知')
@@ -714,8 +718,8 @@ test('guard 逃生門降級：guard.enabled=false 或 ARK_GUARD_DISABLED=1 時�
   process.env.ARK_GUARD_DISABLED = '1'
   try {
     const eb = await boot({ runtime: 'unset', guard: { watchdogIntervalMs: 0 } })
-    await withFake(eb, 'maa_fight', async () => { calls++; return { ok: true } })
-    const envDenied = await eb.call('maa_fight', { stage: '1-7' })
+    await withFake(eb, 'maa_fake_action', async () => { calls++; return { ok: true } })
+    const envDenied = await eb.call('maa_fake_action', { stage: '1-7' })
     assert.equal(envDenied.isError, true)
     assert.match(failureMessage(envDenied), /bypass-readonly/)
     assert.ok(bypassOf(eb.dataDir).some(r => r.event === 'guard_bypass_triggered' && r.actor === 'env:ARK_GUARD_DISABLED=1'))
@@ -827,9 +831,9 @@ test('guard 設定與摘要：預設不武裝、碎石欄位為 0、時區帳本
   assert.equal(summary.limits.medicine.timezone, TZ)
   // 宣告式門禁：免武裝工具（query/configure）由各自的插件宣告進 core 的宣告表
   const declared = summary.declarations.tools.map((t: any) => t.name).sort()
-  assert.deepEqual(declared, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_probe'])
+  assert.deepEqual(declared, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'device_swipe', 'device_tap', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_copilot', 'maa_fight', 'maa_probe'])
   assert.deepEqual(summary.declarations.read_only_whitelist, ['ark_status', 'ark_configure', 'ark_screenshot', 'maa_probe'])
-  assert.equal(summary.declarations.count, 13)
+  assert.equal(summary.declarations.count, 17)
   assert.equal(b.ctx.arkGuard.capabilities, 'query_only')
   assert.equal(stableJson({ b: 1, a: [2] }), '{"a":[2],"b":1}', '參數摘要的鍵要排序，跨次呼叫才穩定')
   await b.dispose()

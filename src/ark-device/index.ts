@@ -9,6 +9,7 @@ import { AdbBackend, PlayCoverBackend, type DeviceBackend, type BackendProbe } f
 import { Win32Backend, type Win32Config } from './win32.ts'
 import { checkPng } from '../shared/png.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
+import { buildSwipeArgs, buildTapArgs, inputBackendError, runAdbCommand, validCoord } from './input.ts'
 import type { ConcreteRuntime } from '../ark-core/index.ts'
 
 export interface ArkDeviceConfig {
@@ -194,6 +195,72 @@ export const toolsPlugin = {
   },
 }
 
+function tail(text: string, n = 1200): string { return text.length > n ? `…${text.slice(-n)}` : text }
+
+/**
+ * 座標輸入工具（tier=approval）：只有 adb 後端能用；武裝後還要人工批准，
+ * 未武裝一律被 ark-guard deny。測試以 DEVICE_INPUT_OVERRIDES.runner 注入，絕不真的 adb。
+ */
+export const inputPlugin = {
+  name: 'ark-device-input',
+  inject: ['tools', 'arkDevice', 'ark'] as const,
+  apply(ctx: Context) {
+    ctx.effect(() => registerArkTool(ctx, { module: 'ark-device', tier: 'approval' }, defineTool({
+      name: 'device_tap',
+      description: '對遊戲視窗送一次點擊（adb shell input tap；只支援 adb）。這是唯一會直接送座標輸入的工具：tier=approval，未武裝一律 deny，武裝後仍需人工批准。',
+      parameters: {
+        x: { type: 'number', description: 'X 座標（裝置像素，非負整數）', required: true },
+        y: { type: 'number', description: 'Y 座標（裝置像素，非負整數）', required: true },
+      },
+      output: { schema: openObject, render: jsonRender },
+      async execute(args) {
+        const runtime = ctx.ark.effectiveSettings().runtime
+        const why = inputBackendError(runtime)
+        if (why) return asJson({ ok: false, todo: true, reason: why, runtime })
+        const serial = ctx.arkDevice.config.adb.serial
+        if (!serial) return asJson({ ok: false, todo: false, reason: '請設定 ark-device.adb.serial（有多台裝置時必填）', runtime })
+        if (!validCoord(args.x) || !validCoord(args.y)) return asJson({ ok: false, todo: false, reason: 'x / y 必須是非負整數座標' })
+        const argv = buildTapArgs(serial, args.x, args.y)
+        const r = await runAdbCommand(ctx.arkDevice.config.adb.adbPath, argv)
+        return asJson({
+          ok: r.ok, todo: false, reason: r.ok ? null : (r.error ?? 'adb input tap 失敗'), runtime, argv,
+          exit_code: r.code, timed_out: r.timedOut, stdout_tail: tail(r.stdout), stderr_tail: tail(r.stderr),
+        })
+      },
+    })))
+
+    ctx.effect(() => registerArkTool(ctx, { module: 'ark-device', tier: 'approval' }, defineTool({
+      name: 'device_swipe',
+      description: '對遊戲視窗送一次滑動（adb shell input swipe；只支援 adb）。tier=approval：未武裝一律 deny，武裝後仍需人工批准。',
+      parameters: {
+        x1: { type: 'number', description: '起點 X', required: true },
+        y1: { type: 'number', description: '起點 Y', required: true },
+        x2: { type: 'number', description: '終點 X', required: true },
+        y2: { type: 'number', description: '終點 Y', required: true },
+        duration: { type: 'number', description: '滑動時間（毫秒，50~5000，預設 300）' },
+      },
+      output: { schema: openObject, render: jsonRender },
+      async execute(args) {
+        const runtime = ctx.ark.effectiveSettings().runtime
+        const why = inputBackendError(runtime)
+        if (why) return asJson({ ok: false, todo: true, reason: why, runtime })
+        const serial = ctx.arkDevice.config.adb.serial
+        if (!serial) return asJson({ ok: false, todo: false, reason: '請設定 ark-device.adb.serial（有多台裝置時必填）', runtime })
+        if (!validCoord(args.x1) || !validCoord(args.y1) || !validCoord(args.x2) || !validCoord(args.y2)) {
+          return asJson({ ok: false, todo: false, reason: 'x1/y1/x2/y2 必須是非負整數座標' })
+        }
+        const duration = Math.max(50, Math.min(5000, Math.trunc(Number(args.duration ?? 300))))
+        const argv = buildSwipeArgs(serial, args.x1, args.y1, args.x2, args.y2, duration)
+        const r = await runAdbCommand(ctx.arkDevice.config.adb.adbPath, argv)
+        return asJson({
+          ok: r.ok, todo: false, reason: r.ok ? null : (r.error ?? 'adb input swipe 失敗'), runtime, argv,
+          exit_code: r.code, timed_out: r.timedOut, stdout_tail: tail(r.stdout), stderr_tail: tail(r.stderr),
+        })
+      },
+    })))
+  },
+}
+
 export const name = 'ark-device'
 export const inject = ['tools', 'ark']
 export const Config = ArkDevice.Config
@@ -201,5 +268,6 @@ export const Config = ArkDevice.Config
 export function apply(ctx: Context, config: ArkDeviceConfig) {
   ctx.plugin(ArkDevice, config)
   ctx.plugin(toolsPlugin)
-  ctx.effect(() => ctx.ark.registerModule('ark-device', { stage: 'P0', implemented: true, note: '支援隨插即用自動偵測；tap/swipe、視窗守護排程、startup/closedown 待 P1' }))
+  ctx.plugin(inputPlugin)
+  ctx.effect(() => ctx.ark.registerModule('ark-device', { stage: 'P3', implemented: true, note: '隨插即用自動偵測＋截圖（P0）＋座標輸入 device_tap/device_swipe（P3，tier=approval、只支援 adb；視窗守護待後續）' }))
 }

@@ -46,7 +46,8 @@ test('P2 Phase B：copilot 工具未武裝可呼叫，tier 仍是 query/configur
     const names = b.ctx.tools.schemas().map(s => s.name)
     assert.ok(['copilot_validate', 'copilot_dry_run', 'copilot_diagnose'].every(n => names.includes(n)))
     const tiers = [...b.ctx.ark.toolDeclarations.values()].map(d => d.tier)
-    assert.deepEqual([...new Set(tiers)].sort(), ['configure', 'query'])
+    assert.deepEqual([...new Set(tiers)].sort(), ['action', 'approval', 'configure', 'query'])
+    assert.ok(tiers.includes('query') && tiers.includes('configure'))
 
     // 未武裝（armed=false）也必須可用：validate 是最輕的入口
     const r = await b.call('copilot_validate', { copilot: JSON.stringify(SAMPLE) })

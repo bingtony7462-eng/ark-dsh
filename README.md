@@ -27,8 +27,8 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | 模組 | 階段 | 狀態 |
 |---|---|---|
 | ark-core | P0 | 設定、SQLite + JSONL 落地、run_id、`ark_status`、`ark_configure`（對話內免改檔設定） |
-| ark-device | P0 | PlayCover / ADB / Windows PC（win32）後端，支援 `auto` 自動偵測、連線探測、截圖、全黑/單色/低解析度判定 |
-| ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑（含 winget / Homebrew 目錄）、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
+| ark-device | P0 + P3 | PlayCover / ADB / Windows PC（win32）後端、自動偵測、截圖；`device_tap`/`device_swipe`（tier=approval，只支援 adb，武裝＋人工批准才可能送輸入） |
+| ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`（tier=action，只支援 adb，未武裝由 guard deny；argv 未在真機驗證） |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
 | ark-guide | P2 Phase A+B+L2 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取） |
 | ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
@@ -36,8 +36,9 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-planner | P2 | 佔位（Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊十三個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`。
-全部是 query / configure 類；**沒有任何會戰鬥、消費、點擊或往遊戲視窗送輸入的工具**（P2 硬約束，連測試用都沒有）。
+對外註冊十七個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`device_tap`、`device_swipe`。
+`query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
+武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。
 
 `ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
 
@@ -91,6 +92,20 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - 8 秒逾時；失敗一律 `{ok:false, todo:true, reason}`；只做 GET、不送任何使用者資料。
 - 三份回應合計 ~2.4 MB → 快取在 `dataDir/box/penguin/{items,stages,matrix}.json`，TTL 12 小時，`refresh:true` 強制重抓。
 - 探測腳本：`scripts/probe-penguin-stats.mjs`。
+
+### P3 執行類工具（`maa_fight`／`maa_copilot`／`device_tap`／`device_swipe`）
+
+- **只支援 adb**：`runtime=win32` 會明確拒絕（PC 端 maa-cli 沒有 AttachWindow，不硬跑）；`playcover` 也拒絕。
+- **guard 是唯一開關**：未武裝時四個工具全部 deny（`[ark-guard:not-armed]`）；
+  武裝後 `action` 放行、`approval` 轉 `ask`（由 dsh approval 服務決定，沒有服務時 fail-closed 拒絕）。
+- **資源門禁**：`stone > 0` 一律 deny（紅線、沒有批准通道，工具內也再拒一次）；`medicine` 受 `guard.medicineDailyLimit` 每日上限約束並記帳。
+- **tier**：`maa_fight`／`maa_copilot` = `action`；`device_tap`／`device_swipe` = `approval`（唯一直接送座標輸入的工具）。
+- **argv 未在真機驗證**：目前用 `maa run fight --stage … --times … --medicine … --stone 0` 與
+  `maa copilot <id|路徑> --formation … --support-unit-usage auto`（沿用 v1 的假設）；
+  若你本機 `maa-cli --help` 不同，改 `src/ark-maa/execute.ts` 的組裝即可。
+- **測試不碰真程式**：`src/ark-maa/execute.ts` 與 `src/ark-device/input.ts` 都支援注入 runner，
+  測試一律注入 fake，不 spawn `maa-cli`、不 `adb shell input`。
+- 沒有做 `maa_startup`／`maa_closedown`（argv 形狀未驗證，先不亂加）。
 
 ---
 
@@ -226,9 +241,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard + P2 Phase A/B + L2 + 材料刷取，Windows / Node 24 實測）
+## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類，Windows / Node 24 實測）
 
-`npm test`：97 項 — 97 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：107 項 — 107 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+
+- `test/p3-execution.test.ts`（10 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、id 轉 maa://；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
 - `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 
