@@ -31,12 +31,12 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑（含 winget / Homebrew 目錄）、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
 | ark-guide | P2 Phase A+B+L2 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取） |
-| ark-box | P2 Phase A | `box_import`（tier=configure，只寫本機 ArkStore）+ `box_query`（tier=query）；資料由使用者貼上/指定檔案 |
+| ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
 | ark-planner | P2 | 佔位（Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊十二個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`。
+對外註冊十三個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`。
 全部是 query / configure 類；**沒有任何會戰鬥、消費、點擊或往遊戲視窗送輸入的工具**（P2 硬約束，連測試用都沒有）。
 
 `ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
@@ -76,6 +76,21 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - 結果寫入 `dataDir/guides/remote-<stage>-<hash>.json`（同一鍵覆寫同一檔、預設 6 小時 TTL；可被本地 `guide_search` 離線檢索）；
   `cache:false` 可強制重抓且不寫檔。
 - 探測腳本：`scripts/probe-copilot-search.mjs`、`scripts/probe-copilot-query-params.mjs`（只做 GET、可重複執行、輸出 JSON）。
+
+### 材料刷取效率（`box_find_substitute`）：CN 統計，TW 參考
+
+探測紀錄見 [`docs/penguin-stats-probe.md`](docs/penguin-stats-probe.md)（2026-11-24 實測）。
+企鵝物流（penguin-stats.io）只有 CN / US / JP / KR；**`server=TW` 直接 400**，台服沒有統計。
+
+- 演算法：`每理智產出 = (quantity / times) / apCost`（matrix 的 times/quantity＋stages 的 apCost；
+  同關多筆 row 先彙總；apCost≤0 / 缺關卡列入 excluded）。
+- 樣本門檻：`times < min_samples`（預設 300）→ 標 `sample_insufficient:true` 並放 `low_confidence`，**不參與主排名**。
+- 可選 `quantity`：附 `sanity_for_quantity = ceil(quantity / 每理智產出)`。
+- 輸出**固定**帶 `data_source:{server:'CN', proxy_for:'TW', urls, fetched_at}` 與
+  `note:"台服沒有企鵝物流統計；本結果是以 CN 資料推算的參考值，換池/版本落差可能不準"`（失敗回應也帶）。
+- 8 秒逾時；失敗一律 `{ok:false, todo:true, reason}`；只做 GET、不送任何使用者資料。
+- 三份回應合計 ~2.4 MB → 快取在 `dataDir/box/penguin/{items,stages,matrix}.json`，TTL 12 小時，`refresh:true` 強制重抓。
+- 探測腳本：`scripts/probe-penguin-stats.mjs`。
 
 ---
 
@@ -211,9 +226,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard + P2 Phase A/B + L2 遠端檢索，Windows / Node 24 實測）
+## 測試狀態（v0.1.2 + P1 guard + P2 Phase A/B + L2 + 材料刷取，Windows / Node 24 實測）
 
-`npm test`：89 項 — 89 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：97 項 — 97 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+
+- `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 
 - `test/p2-remote-guide.test.ts`（9 項）：遠端分頁掃描＋客戶端 stage 過濾、請求只帶 page/limit、逾時／4xx／壞 JSON 三種失敗都回 todo、無命中回空並說明掃描量、快取命中不重抓、cache=false 不寫檔不堆檔、失敗不寫快取、tier=query 與 schema 校驗。**測試全程注入 fetcher，不打真網路。**
 
