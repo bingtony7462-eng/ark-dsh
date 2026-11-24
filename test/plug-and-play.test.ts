@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { boot, makePng } from './helpers.ts'
+import { boot, makePng, makeTempDir } from './helpers.ts'
 import { ArkDevice, autoOrder } from '../src/ark-device/index.ts'
 import { Win32Backend, PS_SCAN, PS_CAPTURE, type PsRunner } from '../src/ark-device/win32.ts'
 import { extraMaaCandidates } from '../src/ark-maa/index.ts'
@@ -22,7 +22,8 @@ test('autoOrder：依平台排定隨插即用偵測順序', () => {
 })
 
 test('ark_configure：對話中免改檔設定，寫入 SQLite 且重啟後仍生效', async () => {
-  const b1 = await boot({ server: 'unset', runtime: 'auto' })
+  const dir = makeTempDir('ark-data-configure-')
+  const b1 = await boot({ server: 'unset', runtime: 'auto', dataDir: dir })
   const r1 = await b1.call('ark_configure', { server: 'tw', runtime: 'win32', window_title: 'Arknights', account: 'tony-tw' })
   assert.equal(r1.isError, false)
   const v1 = r1.value as any
@@ -32,7 +33,6 @@ test('ark_configure：對話中免改檔設定，寫入 SQLite 且重啟後仍�
   assert.equal(v1.effective.account_set, true)
   assert.equal(v1.effective.source.server, 'saved')
   assert.equal(v1.effective.source.runtime, 'saved')
-  const dir = b1.dataDir
   await b1.dispose()
 
   const b2 = await boot({ server: 'unset', runtime: 'auto', dataDir: dir })
@@ -72,7 +72,7 @@ test('runtime=auto（Windows 模擬）：自動偵測命中 win32，未測到的
 })
 
 test('extraMaaCandidates：Windows winget Links / Packages 目錄能自動被找到（免重開機刷新 PATH）', () => {
-  const fakeLocal = mkdtempSync(join(tmpdir(), 'ark-winget-'))
+  const fakeLocal = makeTempDir('ark-winget-')
   const pkgExeDir = join(fakeLocal, 'Microsoft', 'WinGet', 'Packages', 'MaaAssistantArknights.maa-cli_Microsoft.Winget.Source_8wekyb3d8bbwe')
   mkdirSync(pkgExeDir, { recursive: true })
   const exe = join(pkgExeDir, 'maa-cli.exe')

@@ -8,9 +8,10 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { asJson, jsonRender, registerArkTool } from '../shared/tool-helpers.ts'
-import { GUIDE_FORMAT, GUIDE_HOW_TO_IMPORT, loadGuides, searchGuides } from './library.ts'
+import { GUIDE_FORMAT, GUIDE_HOW_TO_IMPORT, loadGuides, normalizeGuideEntries, searchGuides } from './library.ts'
 import type {} from '../ark-core/index.ts'
 
 const nullableString = { oneOf: [{ type: 'string' }, { type: 'null' }] } as const
@@ -53,6 +54,21 @@ const outputSchema = {
   },
 } as const
 
+const importOutputSchema = {
+  type: 'object',
+  additionalProperties: true,
+  properties: {
+    ok: { type: 'boolean', required: true },
+    todo: { type: 'boolean', required: true },
+    reason: nullableString,
+    imported: { type: 'number' },
+    file: { type: 'string' },
+    format: { type: 'string' },
+    errors: { type: 'array', items: { type: 'string' } },
+    how_to_import: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
 function reply(value: unknown): never { return asJson(value) as never }
 
 export const name = 'ark-guide'
@@ -62,7 +78,7 @@ export function apply(ctx: Context) {
   ctx.effect(() => ctx.ark.registerModule('ark-guide', {
     stage: 'P2',
     implemented: true,
-    note: `L1 本地作業庫檢索（dataDir/guides/*.json，格式 ${GUIDE_FORMAT}，使用者自行匯入；L2 遠端檢索端點未驗證、未實作）`,
+    note: `L1 本地作業庫：guide_search（查詢）+ guide_import（匯入 dataDir/guides/*.json，格式 ${GUIDE_FORMAT}）；L2 遠端檢索端點未驗證、未實作`,
   }))
 
   ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'query' }, defineTool({
@@ -114,6 +130,52 @@ export function apply(ctx: Context) {
         errors: load.errors,
         data_source: { ...dataSource, entries: load.entries.length },
       })
+    },
+  })))
+
+  ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'configure' }, defineTool({
+    name: 'guide_import',
+    description: '匯入作業 JSON（貼上 json 或指定本機 path）到 dataDir/guides/，供 guide_search 檢索。整批驗證、壞資料整批拒絕、不半套寫入；只寫本機檔、不連網、不操作遊戲。',
+    parameters: {
+      json: { type: 'string', description: '貼上的作業 JSON（陣列，或 {"format":"ark-guide/1","entries":[...]}）' },
+      path: { type: 'string', description: '本機 JSON 檔案絕對路徑（與 json 二選一）' },
+      filename: { type: 'string', description: '選填：寫入的檔名（僅限英數 . _ -，必須 .json；預設 imported-<時間>.json）' },
+    },
+    output: { schema: importOutputSchema, render: jsonRender },
+    async execute(args) {
+      if (args.json && args.path) return reply({ ok: false, todo: false, reason: 'json 與 path 只能給一個', how_to_import: GUIDE_HOW_TO_IMPORT })
+      if (!args.json && !args.path) return reply({ ok: false, todo: false, reason: '請給 json（貼上）或 path（本機檔案）', how_to_import: GUIDE_HOW_TO_IMPORT })
+
+      let text = args.json
+      if (text === undefined && args.path) {
+        try {
+          text = readFileSync(args.path, 'utf8')
+        } catch (e) {
+          return reply({ ok: false, todo: false, reason: `讀取檔案失敗：${(e as Error).message}`, how_to_import: GUIDE_HOW_TO_IMPORT })
+        }
+      }
+      let parsed: unknown
+      try { parsed = JSON.parse(text as string) } catch (e) {
+        return reply({ ok: false, todo: false, reason: `JSON 解析失敗：${(e as Error).message}`, how_to_import: GUIDE_HOW_TO_IMPORT })
+      }
+      const normalized = normalizeGuideEntries(parsed)
+      if (normalized.errors.length) {
+        return reply({ ok: false, todo: false, reason: '匯入格式錯誤（沒有寫入任何資料）', errors: normalized.errors, how_to_import: GUIDE_HOW_TO_IMPORT })
+      }
+      const requested = args.filename?.trim()
+      if (requested && !/^[A-Za-z0-9._-]+\.json$/.test(requested)) {
+        return reply({ ok: false, todo: false, reason: 'filename 只接受英數、.、_、-，且必須以 .json 結尾', how_to_import: GUIDE_HOW_TO_IMPORT })
+      }
+      const file = requested ?? `imported-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+      const dir = join(ctx.ark.config.dataDir, 'guides')
+      try {
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, file), JSON.stringify({ format: GUIDE_FORMAT, entries: normalized.entries }, null, 2) + '\n')
+      } catch (e) {
+        return reply({ ok: false, todo: false, reason: `寫入作業庫失敗：${(e as Error).message}`, how_to_import: GUIDE_HOW_TO_IMPORT })
+      }
+      ctx.ark.store.log(ctx.ark.newRunId(), 'ark-guide', 'guide_imported', { file, count: normalized.entries.length })
+      return reply({ ok: true, todo: false, reason: null, imported: normalized.entries.length, file, format: GUIDE_FORMAT })
     },
   })))
 }

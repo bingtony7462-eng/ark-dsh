@@ -5,13 +5,13 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { boot, type Boot } from './helpers.ts'
+import { boot, makeTempDir, type Boot } from './helpers.ts'
 import { jsonRender, openObject } from '../src/shared/tool-helpers.ts'
 import { getArkToolDeclaration, registerArkTool, type ArkToolTier } from '../src/shared/tool-helpers.ts'
 import type * as Ts from 'typescript'
@@ -154,7 +154,8 @@ test('guard 資源上限：碎石恆 0——物件鍵、巢狀設定、argv 陣�
 
 test('guard 資源上限：理智藥超過每日上限即拒，帳本跨重啟仍以當日累計', async () => {
   const day = dayKey(new Date(), TZ)
-  const b1 = await boot({ runtime: 'unset', guard: { ...ARMED, medicineDailyLimit: 2 } })
+  const dataDir = makeTempDir('ark-data-medicine-')
+  const b1 = await boot({ runtime: 'unset', dataDir, guard: { ...ARMED, medicineDailyLimit: 2 } })
   let calls = 0
   await withFake(b1, 'maa_fight', async () => { calls++; return { ok: true } })
   const ok = await b1.call('maa_fight', { stage: 'CE-5', medicine: 2 })
@@ -170,7 +171,7 @@ test('guard 資源上限：理智藥超過每日上限即拒，帳本跨重啟�
   assert.equal(summary.limits.medicine.remaining, 0)
   await b1.dispose()
 
-  const b2 = await boot({ runtime: 'unset', dataDir: b1.dataDir, guard: { ...ARMED, medicineDailyLimit: 2 } })
+  const b2 = await boot({ runtime: 'unset', dataDir, guard: { ...ARMED, medicineDailyLimit: 2 } })
   const restored = (b2.ctx.arkGuard.summary() as any).limits.medicine.used_today
   assert.equal(restored, 2, '重啟後當日用量必須還在（帳本落盤）')
   await withFake(b2, 'maa_fight', async () => ({ ok: true }))
@@ -181,7 +182,7 @@ test('guard 資源上限：理智藥超過每日上限即拒，帳本跨重啟�
 })
 
 test('guard 資源上限：帳本記不到（路徑不可寫）就拋錯，不靜默放行', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ark-ledger-'))
+  const dir = makeTempDir('ark-ledger-')
   const blocker = join(dir, 'not-a-dir')
   writeFileSync(blocker, 'x')
   const ledger = new MedicineLedger(join(blocker, 'ledger.json'))
@@ -190,7 +191,7 @@ test('guard 資源上限：帳本記不到（路徑不可寫）就拋錯，不�
 })
 
 test('guard 資源上限：帳本寫不進去就鎖死用藥（記不到帳不准用，不是只記 log）', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'ark-data-'))
+  const dataDir = makeTempDir('ark-data-')
   writeFileSync(join(dataDir, 'guard'), '我是檔案，不是目錄')   // 讓 guard 目錄建不起來
   const b = await boot({ runtime: 'unset', dataDir, guard: { ...ARMED, medicineDailyLimit: 5 } })
   let calls = 0
@@ -435,7 +436,7 @@ test('guard 取圖基準：luma/stddev 差 ≤0.1 且檔案大小差 <0.5% 才�
 test('guard 無法自我武裝：工具面只有查詢/設定類工具（含 guide/box），沒有任何 arm/unarm/enable/disable 類工具', async () => {
   const b = await boot({ runtime: 'unset', guard: ARMED })
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
-  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'guide_search', 'maa_probe'])
+  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'guide_import', 'guide_search', 'maa_probe'])
   assert.deepEqual(names.filter(n => /guard|arm|unarm|enable|disable|approv|grant/i.test(n)), [], '不得有武裝／授權類工具')
 
   // 就算模型硬叫這些名字，也只會得到「未知工具」，不會有任何武裝效果
@@ -571,9 +572,9 @@ test('guard 宣告式門禁：所有由 ark 插件註冊的工具都必須出現
   const registered = b.ctx.tools.schemas().map(s => s.name).sort()
   const declared = [...b.ctx.ark.toolDeclarations.keys()].sort()
   assert.deepEqual(declared, registered, '有工具註冊了卻沒宣告 → 宣告式門禁會漏掉它')
-  assert.equal(registered.length, 7)
+  assert.equal(registered.length, 11)
 
-  // tier 契約：查詢類 query、設定類 configure
+  // tier 契約：查詢類 query、設定類 configure（Phase B 後全部工具都只能是這兩種）
   const tiers = Object.fromEntries([...b.ctx.ark.toolDeclarations.values()].map(d => [d.name, d.tier]))
   assert.deepEqual(tiers, {
     ark_status: 'query',
@@ -581,8 +582,12 @@ test('guard 宣告式門禁：所有由 ark 插件註冊的工具都必須出現
     ark_screenshot: 'query',
     maa_probe: 'query',
     guide_search: 'query',
+    guide_import: 'configure',
     box_import: 'configure',
     box_query: 'query',
+    copilot_validate: 'query',
+    copilot_dry_run: 'query',
+    copilot_diagnose: 'query',
   })
   assert.deepEqual(getArkToolDeclaration('ark_configure'), { name: 'ark_configure', module: 'ark-core', tier: 'configure' })
   await b.dispose()
@@ -820,9 +825,9 @@ test('guard 設定與摘要：預設不武裝、碎石欄位為 0、時區帳本
   assert.equal(summary.limits.medicine.timezone, TZ)
   // 宣告式門禁：免武裝工具（query/configure）由各自的插件宣告進 core 的宣告表
   const declared = summary.declarations.tools.map((t: any) => t.name).sort()
-  assert.deepEqual(declared, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'guide_search', 'maa_probe'])
+  assert.deepEqual(declared, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'guide_import', 'guide_search', 'maa_probe'])
   assert.deepEqual(summary.declarations.read_only_whitelist, ['ark_status', 'ark_configure', 'ark_screenshot', 'maa_probe'])
-  assert.equal(summary.declarations.count, 7)
+  assert.equal(summary.declarations.count, 11)
   assert.equal(b.ctx.arkGuard.capabilities, 'query_only')
   assert.equal(stableJson({ b: 1, a: [2] }), '{"a":[2],"b":1}', '參數摘要的鍵要排序，跨次呼叫才穩定')
   await b.dispose()

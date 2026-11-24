@@ -84,21 +84,33 @@ function normalizeEntry(raw: unknown, file: string, index: number): { entry: Gui
 export function parseGuideJson(file: string, text: string): { entries: GuideEntry[]; error: string | null } {
   let parsed: unknown
   try { parsed = JSON.parse(text) } catch (e) { return { entries: [], error: `JSON 解析失敗：${(e as Error).message}` } }
+  const normalized = normalizeGuideEntries(parsed, file)
+  if (normalized.errors.length) return { entries: [], error: normalized.errors.join('；') }
+  return { entries: normalized.entries, error: null }
+}
+
+/**
+ * 正規化「貼上／檔案」的作業 JSON（陣列或 {format, entries}）。
+ * 任何一筆壞掉就整批拒絕（errors 非空時 entries 一律為空），不半套。
+ */
+export function normalizeGuideEntries(input: unknown, fileLabel = '<import>'): { entries: GuideEntry[]; errors: string[] } {
   let list: unknown
-  if (Array.isArray(parsed)) list = parsed
-  else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { entries?: unknown }).entries)) {
-    const format = (parsed as { format?: unknown }).format
-    if (typeof format === 'string' && format !== GUIDE_FORMAT) return { entries: [], error: `format 必須是 "${GUIDE_FORMAT}"（收到 ${format}）` }
-    list = (parsed as { entries: unknown[] }).entries
-  } else return { entries: [], error: `必須是陣列，或 {"format":"${GUIDE_FORMAT}","entries":[...]}` }
+  if (Array.isArray(input)) list = input
+  else if (input && typeof input === 'object' && Array.isArray((input as { entries?: unknown }).entries)) {
+    const format = (input as { format?: unknown }).format
+    if (typeof format === 'string' && format !== GUIDE_FORMAT) return { entries: [], errors: [`format 必須是 "${GUIDE_FORMAT}"（收到 ${format}）`] }
+    list = (input as { entries: unknown[] }).entries
+  } else return { entries: [], errors: [`必須是陣列，或 {"format":"${GUIDE_FORMAT}","entries":[...]}`] }
 
   const entries: GuideEntry[] = []
+  const errors: string[] = []
   for (const [i, raw] of (list as unknown[]).entries()) {
-    const { entry, error } = normalizeEntry(raw, file, i)
-    if (error) return { entries: [], error }
-    if (entry) entries.push(entry)
+    const { entry, error } = normalizeEntry(raw, fileLabel, i)
+    if (error) errors.push(error)
+    else if (entry) entries.push(entry)
+    if (errors.length >= 10) break
   }
-  return { entries, error: null }
+  return errors.length ? { entries: [], errors } : { entries, errors: [] }
 }
 
 /** 讀取整個本地作業庫目錄（不存在就回空，不拋錯）。 */

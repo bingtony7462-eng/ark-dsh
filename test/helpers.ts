@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRegistry, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { PNG } from 'pngjs'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,13 +19,66 @@ import * as strategy from '../src/ark-strategy/index.ts'
 export const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 export const tick = () => new Promise(r => setTimeout(r, 30))
 
+/**
+ * 測試暫存根目錄。預設 os.tmpdir()；測試可用 ARK_TEST_TMP 指到沙箱，
+ * 這樣「跑完不留垃圾」可以真的在同一棵樹下驗證（不碰別人的 %TEMP%）。
+ */
+export function tempRoot(): string {
+  return process.env.ARK_TEST_TMP || tmpdir()
+}
+
+// 本 process 建過的暫存目錄：boot 建的會在 dispose 立刻刪；makePng 建的靠 process exit 收尾。
+const ownedDirs = new Set<string>()
+let exitHookInstalled = false
+
+function ensureExitCleanup(): void {
+  if (exitHookInstalled) return
+  exitHookInstalled = true
+  process.once('exit', () => {
+    for (const dir of ownedDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* 盡力而為 */ } }
+    ownedDirs.clear()
+  })
+}
+
+/** 建一個本 process 擁有的暫存目錄（exit 時自動清；也可用 cleanupTempDirs 主動清）。 */
+export function makeTempDir(prefix = 'ark-data-'): string {
+  const dir = mkdtempSync(join(tempRoot(), prefix))
+  ownedDirs.add(dir)
+  ensureExitCleanup()
+  return dir
+}
+
+/** 只清「本 process 建的」暫存目錄；不碰別人的 %TEMP%。 */
+export function cleanupTempDirs(): void {
+  for (const dir of ownedDirs) {
+    if (removeDir(dir)) ownedDirs.delete(dir)
+  }
+}
+
+/** 給測試用：目前還留著的（本 process 建的）暫存目錄。 */
+export function pendingTempDirs(): string[] { return [...ownedDirs] }
+
+/** Windows 上 SQLite/WAL 釋放偶爾慢半拍；短暫重試，避免測試誤判。 */
+function removeDir(dir: string): boolean {
+  for (let i = 0; i < 20; i++) {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+      if (!existsSync(dir)) return true
+    } catch {
+      if (!existsSync(dir)) return true
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+  }
+  return !existsSync(dir)
+}
+
 export function makePng(w: number, h: number, fill: (x: number, y: number) => [number, number, number]): string {
   const png = new PNG({ width: w, height: h })
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const [r, g, b] = fill(x, y); const o = (y * w + x) * 4
     png.data[o] = r; png.data[o + 1] = g; png.data[o + 2] = b; png.data[o + 3] = 255
   }
-  const p = join(mkdtempSync(join(tmpdir(), 'ark-png-')), 'shot.png')
+  const p = join(makeTempDir('ark-png-'), 'shot.png')
   writeFileSync(p, PNG.sync.write(png))
   return p
 }
@@ -33,7 +86,9 @@ export function makePng(w: number, h: number, fill: (x: number, y: number) => [n
 export interface Boot { ctx: Context; dataDir: string; call(name: string, args?: Record<string, unknown>): Promise<ToolExecutionResult>; dispose(): Promise<void> }
 
 export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win32' | 'unset'; server?: 'cn' | 'tw' | 'global' | 'jp' | 'unset'; dataDir?: string; maaBin?: string; device?: Record<string, unknown>; guard?: Record<string, unknown> } = {}): Promise<Boot> {
-  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'ark-data-'))
+  // 自己建的 dataDir 由 dispose 負責刪；呼叫端自己傳進來的（跨重啟共用）不刪，留給呼叫端／exit hook。
+  const ownsDataDir = opts.dataDir === undefined
+  const dataDir = opts.dataDir ?? makeTempDir('ark-data-')
   const ctx = new Context()
   ctx.plugin(SystemPrompt)
   ctx.plugin(ToolRegistry)
@@ -49,6 +104,12 @@ export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win
   return {
     ctx, dataDir,
     call: (name, args = {}) => ctx.tools.execute({ callId: `t${n++}` as never, name, arguments: args, signal: new AbortController().signal }),
-    dispose: async () => { fork.dispose(); await tick() },
+    dispose: async () => {
+      fork.dispose()
+      await tick()
+      if (ownsDataDir) {
+        if (removeDir(dataDir)) ownedDirs.delete(dataDir)
+      }
+    },
   }
 }

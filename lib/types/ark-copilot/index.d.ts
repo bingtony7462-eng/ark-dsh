@@ -1,7 +1,8 @@
 /**
- * ark-copilot：階段鎖定的佔位插件（P2 實作）。
- * 目前不註冊任何工具、不提供任何服務；可在 cordis.yml 單獨啟用/停用。
- * 內容：作業校驗、dry-run、演習、失敗歸因
+ * ark-copilot：作業校驗 / dry-run / 失敗歸因。P2 Phase B。
+ *
+ * 三件事都只做「看與算」：吃使用者貼上或本機的 Copilot JSON / log，做結構校驗、攤平計畫、歸因排序。
+ * **不呼叫 maa-cli、不送任何輸入、不開遊戲、不重跑**；tier 全部是 query，未武裝也能用。
  */
 import type { Context } from '@deepseek-ai/cordis';
 export declare const name = "ark-copilot";

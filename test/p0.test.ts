@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { boot, makePng, FIX } from './helpers.ts'
+import { boot, makePng, makeTempDir, FIX } from './helpers.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes } from '../src/ark-maa/probe.ts'
 import { parseMaaToolsPort } from '../src/ark-device/backends.ts'
 import { checkPng } from '../src/shared/png.ts'
@@ -125,7 +125,7 @@ test('找不到 maa 時回報 found=false', async () => {
 test('工具面：只有查詢/設定類工具；無戰鬥/消費/點擊工具', async () => {
   const b = await boot()
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
-  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'guide_search', 'maa_probe'])
+  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'guide_import', 'guide_search', 'maa_probe'])
   for (const n of ['maa_fight', 'maa_copilot', 'device_tap', 'device_swipe', 'maa_daily']) {
     const r = await b.call(n)
     assert.equal(r.isError, true)
@@ -136,9 +136,9 @@ test('工具面：只有查詢/設定類工具；無戰鬥/消費/點擊工具',
 test('狀態落地：重啟後 SQLite 與 JSONL 保留', async () => {
   process.env.FAKE_ADB_DEVICES = '127.0.0.1:16384\tdevice'
   process.env.FAKE_ADB_PNG = good
-  const b1 = await boot()
+  const dir = makeTempDir('ark-data-persist-')
+  const b1 = await boot({ dataDir: dir })
   await b1.call('ark_status')
-  const dir = b1.dataDir
   await b1.dispose()
   const b2 = await boot({ dataDir: dir })
   const probe = b2.ctx.ark.store.getKv<any>('maa.probe')

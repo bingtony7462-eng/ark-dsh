@@ -22,7 +22,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 
 ---
 
-## 目前階段：P0 環境 + P1 護欄 + P2 Phase A（guide/box 查詢類）
+## 目前階段：P0 環境 + P1 護欄 + P2 Phase A/B（全部只查詢/設定）
 
 | 模組 | 階段 | 狀態 |
 |---|---|---|
@@ -30,13 +30,14 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-device | P0 | PlayCover / ADB / Windows PC（win32）後端，支援 `auto` 自動偵測、連線探測、截圖、全黑/單色/低解析度判定 |
 | ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑（含 winget / Homebrew 目錄）、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
-| ark-guide | P2 Phase A | `guide_search`：本地作業庫檢索（`dataDir/guides/*.json`，使用者自行匯入；L1） |
+| ark-guide | P2 Phase A+B | `guide_search`：本地作業庫檢索；`guide_import`（tier=configure）：整批驗證後寫入 `dataDir/guides/` |
 | ark-box | P2 Phase A | `box_import`（tier=configure，只寫本機 ArkStore）+ `box_query`（tier=query）；資料由使用者貼上/指定檔案 |
-| ark-copilot / ark-planner | P2 | 佔位（Phase B / Phase C 未做） |
+| ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
+| ark-planner | P2 | 佔位（Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊七個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`box_import`、`box_query`。
-全部是 query / configure 類；**沒有任何會戰鬥、消費、點擊或往遊戲視窗送輸入的工具**（P2 Phase A 硬約束）。
+對外註冊十一個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`。
+全部是 query / configure 類；**沒有任何會戰鬥、消費、點擊或往遊戲視窗送輸入的工具**（P2 硬約束，連測試用都沒有）。
 
 `ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
 
@@ -49,6 +50,17 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
   （`box_import` 貼上或指定本機檔案），寫進 ArkStore SQLite（key `ark.box.roster`）。
   未匯入時 `box_query` 回 `todo:true`。
 - 兩個模組都**沒有**網路請求、沒有臆造端點；L2 遠端作業檢索（依關卡搜作業）與自動化匯出來源都還沒做。
+
+### P2 Phase B 資料來源決策（copilot：只校驗/計算/歸因，絕不執行）
+
+- **copilot_validate**：MAA Copilot JSON 的協議規則取自官方 Copilot Schema 文件
+  （https://docs.maa.plus/en-us/protocol/copilot-schema.html；沿用 v1 已列的協議參考），
+  只驗會讓 MAA 直接失敗的欄位；不修改輸入、不靜默修資料。`doc.title` 等缺失只給 warning。
+- **copilot_dry_run**：純計算——動作時間軸、幹員清單、作業內**宣告的** `cost` 加總、操作衝突檢查；
+  有匯入 box 時順便比對缺幹員/練度。沒有呼叫 MAA、沒有開遊戲、沒有送輸入。
+- **copilot_diagnose**：只讀「使用者貼上的 log／本機 log 檔／`<dataDir>/logs/*.jsonl` 最新一份」做歸因；
+  結構化 JSONL（ark-dsh 自己的日誌）是實測過的格式，MAA 原始 log 的文字規則屬 best-effort（報告會標明）。
+- **guide_import**：與 box_import 對稱；整批驗證、壞資料整批拒絕、不半套寫入，寫入 `dataDir/guides/`。
 
 ---
 
@@ -184,11 +196,13 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard + P2 Phase A，Windows / Node 24 實測）
+## 測試狀態（v0.1.2 + P1 guard + P2 Phase A/B，Windows / Node 24 實測）
 
-`npm test`：67 項 — 67 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：80 項 — 80 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
-- `test/p2-guide-box.test.ts`（7 項）：guide/box 未武裝可呼叫、缺資料回 todo、本地 JSON 檢索、box 匯入/查詢/重啟保留、壞格式不寫入、參數型別 schema 校驗。
+- `test/p2-copilot.test.ts`（10 項）：copilot 三工具未武裝可呼叫、校驗不改資料、dry-run 摘要與 box 比對、JSONL/文字 log 歸因排序、缺 log 回 todo、參數 schema 校驗、原始碼不呼叫外部程序。
+- `test/temp-cleanup.test.ts`（2 項）：boot 建的 dataDir 在 dispose 後消失；沙箱 TEMP 內跑一輪 boot+dispose 不留任何 ark-* 殘留。
+- `test/p2-guide-box.test.ts`（9 項）：guide/box 未武裝可呼叫、缺資料回 todo、本地 JSON 檢索、guide/box 匯入整批驗證、box 查詢與重啟保留、壞格式不寫入、參數型別 schema 校驗。
 - `test/p1-guard.test.ts`（30 項）：宣告式門禁、tier（query/configure 放行；action/approval 未武裝 deny）、資源上限、熔斷、稽核、逃生門降級、AST 單一入口掃描、半套狀態。
 - `test/plug-and-play.test.ts`：`registerArkTool` 宣告表契約（未武裝 `capabilities=query_only`、query/configure 放行、action 與未宣告 ark 工具 fail-closed）。
 - Windows 相關：`selectWindow` 佔位窗、`PS_SCAN/PS_CAPTURE` UTF-8、非管理員提示、`exec.run` 同步拋錯不踩 TDZ。

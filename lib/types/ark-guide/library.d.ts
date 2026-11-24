@@ -33,6 +33,14 @@ export declare function parseGuideJson(file: string, text: string): {
     entries: GuideEntry[];
     error: string | null;
 };
+/**
+ * 正規化「貼上／檔案」的作業 JSON（陣列或 {format, entries}）。
+ * 任何一筆壞掉就整批拒絕（errors 非空時 entries 一律為空），不半套。
+ */
+export declare function normalizeGuideEntries(input: unknown, fileLabel?: string): {
+    entries: GuideEntry[];
+    errors: string[];
+};
 /** 讀取整個本地作業庫目錄（不存在就回空，不拋錯）。 */
 export declare function loadGuides(dir: string): GuideLoad;
 /** 按關卡 / 幹員 / 標籤 / 關鍵字檢索；全部條件都要滿足（AND）。 */
