@@ -196,9 +196,9 @@ export const toolsPlugin = {
     // 這裡再擋一次 stone>0（縱深防禦），並把 medicine 記進 guard 的每日帳本（由 guard 的 tools/execute 記錄）。
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_fight',
-      description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。medicine 受每日上限約束，stone 一律被拒（紅線）。語法：maa fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>；執行前會檢查 profile 存在。',
+      description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。**stage 可省略：省略＝打目前/上次那關（maa-cli 的 STAGE 位置參數 leave empty），可能不是你要的關卡**。medicine 受每日上限約束，stone 一律被拒（紅線）。語法：maa fight [<stage>] --times N --medicine M --stone 0 -a <serial> -p <profile>；執行前會檢查 profile 存在。',
       parameters: {
-        stage: { type: 'string', description: '關卡代號，例如 "1-7"、"CE-6"' },
+        stage: { type: 'string', description: '選填：關卡代號（例如 "1-7"、"CE-6"）；省略＝打目前/上次那關，可能不是你要的關卡' },
         times: { type: 'number', description: '跑幾次（1~50，預設 1）' },
         medicine: { type: 'number', description: '使用理智藥數量（受 guard.medicineDailyLimit 約束，預設 0）' },
         stone: { type: 'number', description: '源石數量；ark 紅線是 0，>0 一律被拒' },

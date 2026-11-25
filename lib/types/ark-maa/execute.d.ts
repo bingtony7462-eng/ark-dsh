@@ -13,7 +13,8 @@ export declare const MAA_EXEC_OVERRIDES: {
 /** 與上游 fightArgv 相同的 stage 規則（不另立一套、避免兩邊矛盾）。 */
 export declare const STAGE_RE: RegExp;
 export interface FightParams {
-    stage: string;
+    /** 省略＝打目前/上次那關（maa-cli 的 STAGE 是位置參數，leave empty to fight current/last stage）。 */
+    stage?: string;
     times?: number;
     medicine?: number;
     stone?: number;
@@ -32,7 +33,11 @@ export type BuildResult = {
     error: string;
     hint: string;
 };
-/** 組 fight argv：`fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`。 */
+/**
+ * 組 fight argv：
+ * - 有 stage：`fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（stage 走 upstream 白名單）
+ * - 省略 stage：`fight --times N --medicine M --stone 0 -a <serial> -p <profile>`（不塞空字串，直接省略位置參數）
+ */
 export declare function buildFightArgs(p: FightParams, preflight: FightPreflight): BuildResult;
 export interface CopilotParams {
     /** 作業 id（數字／maa://id）、或本機 JSON 路徑。 */

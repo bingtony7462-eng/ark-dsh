@@ -101,7 +101,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - **資源門禁**：`stone > 0` 一律 deny（紅線、沒有批准通道，工具內也再拒一次）；`medicine` 受 `guard.medicineDailyLimit` 每日上限約束並記帳。
 - **tier**：`maa_fight`／`maa_copilot`／`maa_startup` = `action`；`device_tap`／`device_swipe` = `approval`（唯一直接送座標輸入的工具）。
 - **真實 argv（maa-cli 0.7.8 --help 核對）**：
-  - `maa fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（位置參數；不再用 `maa run fight --stage`）
+  - `maa fight [<stage>] --times N --medicine M --stone 0 -a <serial> -p <profile>`（位置參數；**省略 stage＝打目前/上次那關**——用來把「章節導航壞掉」和「戰鬥本體」切開診斷；不再用 `maa run fight --stage`）
   - `maa copilot <id|路徑> [--formation] -a <serial> -p <profile>`；`--formation` 是布林開關（不吃值），
     `--support-unit-usage` 是 0–3（預設 0，只有 formation 時有效——本專案目前不傳）。
   - `maa startup <CLIENT_TYPE> -a <serial> -p <profile>`；`CLIENT_TYPE ∈ {Official, Bilibili, Txwy, YoStarEN, YoStarJP, YoStarKR}`。
@@ -251,11 +251,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類，Windows / Node 24 實測）
 
-`npm test`：116 項 — 116 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：117 項 — 117 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
-- `test/p3-execution.test.ts`（11 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、id 轉 maa://；fight 位置參數＋`-a`/`-p`、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
+- `test/p3-execution.test.ts`（12 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、id 轉 maa://；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
 - `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 

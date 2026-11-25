@@ -235,6 +235,28 @@ test('P3 maa_copilot：JSON 落地成檔；--formation 是布林開關、-a/-p �
   }
 })
 
+test('P3 maa_fight：stage 可省略（打目前/上次那關），argv 直接省略位置參數', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const b = await boot({ runtime: 'adb', profile: PROFILE, guard: ARMED })
+  try {
+    const omitted = await b.call('maa_fight', {})
+    const v = omitted.value as any
+    assert.equal(v.ok, true, JSON.stringify(v))
+    assert.deepEqual(v.argv, ['fight', '--times', '1', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.ok(!v.argv.includes(undefined as any) && !v.argv.includes(''), '不得塞空字串或 undefined')
+
+    const given = await b.call('maa_fight', { stage: '1-7', times: 2 })
+    assert.deepEqual((given.value as any).argv, ['fight', '1-7', '--times', '2', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.equal(maa.calls.length, 2)
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+    await b.dispose()
+  }
+})
+
 test('P3 maa_fight：非法 stage 與 times 邊界（照真實位置參數）', async () => {
   const env = fightEnv()
   const maa = capture()
@@ -265,6 +287,10 @@ test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺�
     const fight = buildFightArgs({ stage: '1-7', times: 2, medicine: 1 }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(fight.ok, true)
     assert.deepEqual((fight as any).argv, argv)
+
+    const noStage = buildFightArgs({ times: 2, medicine: 0 }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
+    assert.equal(noStage.ok, true)
+    assert.deepEqual((noStage as any).argv, ['fight', '--times', '2', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
 
     const stone = buildFightArgs({ stage: '1-7', stone: 1 }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(stone.ok, false)
