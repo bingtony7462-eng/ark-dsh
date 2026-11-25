@@ -12,12 +12,12 @@ import { randomUUID } from 'node:crypto'
 import { runCommand } from '../shared/command.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes, executionPath } from './probe.ts'
 import { inspectProfile } from './fight.ts'
-import { buildCopilotArgs, buildFightArgs, runMaaCommand } from './execute.ts'
+import { buildCopilotArgs, buildFightArgs, buildStartupArgs, clientTypeForServer, runMaaCommand } from './execute.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import type {} from '../ark-core/index.ts'
 import type {} from '../ark-device/index.ts'
 
-export interface ArkMaaConfig { binary: string; fallbackBinary: string; profile: string }
+export interface ArkMaaConfig { binary: string; fallbackBinary: string; profile: string; clientType: string }
 
 declare module '@deepseek-ai/cordis' {
   interface Context { arkMaa: ArkMaa }
@@ -87,6 +87,7 @@ export class ArkMaa extends Service {
     binary: z.string().default('maa'),
     fallbackBinary: z.string().default('maa-cli'),
     profile: z.string().default('default').description('maa-cli profiles/<name>.toml'),
+    clientType: z.string().default('').description('maa startup 的 CLIENT_TYPE 覆寫（空＝由 ark-core.server 推導）'),
   }) as unknown as z<ArkMaaConfig>
 
   readonly config: ArkMaaConfig
@@ -167,11 +168,13 @@ export const toolsPlugin = {
   inject: ['tools', 'arkMaa', 'arkDevice', 'ark'] as const,
   apply(ctx: Context) {
     /** 執行前預檢：maa 可用＋MaaCore 就緒＋子命令存在＋ADB 目標。任何一項缺就明確報錯，不硬跑。 */
-    const preflight = async (signal: AbortSignal, route: 'fight' | 'copilot') => {
+    const preflight = async (signal: AbortSignal, route: 'fight' | 'copilot' | 'startup') => {
       const probe = await ctx.arkMaa.probe(signal)
       if (!probe.found) return { ok: false as const, reason: '找不到 maa-cli；請先安裝（見 README 的 winget / Homebrew 段落）', probe }
       if (!probe.core_ready) return { ok: false as const, reason: probe.install_hint ?? 'MaaCore 尚未就緒，請執行 maa-cli install', probe }
-      const routeOk = route === 'fight' ? probe.routes?.fight === 'maa fight' : probe.routes?.copilot === 'maa copilot'
+      const routeOk = route === 'fight' ? probe.routes?.fight === 'maa fight'
+        : route === 'copilot' ? probe.routes?.copilot === 'maa copilot'
+          : probe.routes?.startup === 'maa startup'
       if (!routeOk) return { ok: false as const, reason: `內建 ${route} 子命令不可用（不再 fallback 到 maa run；請更新 maa-cli）`, probe }
       let address: string
       try {
@@ -283,6 +286,47 @@ export const toolsPlugin = {
         })
       },
     })))
+
+    // maa_startup：進大廳（按 START、點公告）。對應 MAA 的 startup 任務；
+    // CLIENT_TYPE 不寫死，由 ark-core.server 推導（可在 ark-maa config 用 clientType 覆寫）。
+    ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
+      name: 'maa_startup',
+      description: '啟動遊戲並進大廳（對應 MAA startup 任務：自己按 START、點公告）。只支援 adb；未武裝時 guard deny。CLIENT_TYPE 由 server 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN），可在 ark-maa config.clientType 覆寫。',
+      parameters: {
+        timeout_ms: { type: 'number', description: '選填：本次 startup 逾時（毫秒，預設 300000，範圍 10000~1800000）' },
+      },
+      output: { schema: openObject, render: jsonRender },
+      async execute(args, exec) {
+        const runtime = ctx.ark.effectiveSettings().runtime
+        const runtimeError = executionRuntimeError(runtime)
+        if (runtimeError) return asJson({ ok: false, todo: true, reason: runtimeError, runtime })
+        const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
+        if ('error' in ct) return asJson({ ok: false, todo: false, reason: ct.error, server: ctx.ark.effectiveSettings().server })
+        const pf = await preflight(exec.signal, 'startup')
+        if (!pf.ok) return asJson({ ok: false, todo: true, reason: pf.reason, runtime, probe: { binary: pf.probe.binary, core_ready: pf.probe.core_ready, routes: pf.probe.routes } })
+        const prof = inspectProfile(pf.probe.config_dir, ctx.arkMaa.config.profile)
+        if (prof.error) return asJson({ ok: false, todo: false, reason: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` })
+        const built = buildStartupArgs(ct.client_type, pf.address, prof.name)
+        if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint })
+        const timeoutMs = Math.max(10_000, Math.min(30 * 60 * 1000, Math.trunc(Number(args.timeout_ms ?? 300_000))))
+        const result = await runMaaCommand(ctx.arkMaa.config.binary, built.argv, timeoutMs)
+        return asJson({
+          ok: result.ok,
+          todo: false,
+          reason: result.ok ? null : (result.timedOut ? 'maa startup 逾時' : (result.error ?? 'maa startup 失敗')),
+          runtime,
+          argv: built.argv,
+          address: pf.address,
+          profile: prof.name,
+          client_type: ct.client_type,
+          timeout_ms: timeoutMs,
+          exit_code: result.code,
+          timed_out: result.timedOut,
+          stdout_tail: tail(result.stdout),
+          stderr_tail: tail(result.stderr),
+        })
+      },
+    })))
   },
 }
 
@@ -293,5 +337,5 @@ export const Config = ArkMaa.Config
 export function apply(ctx: Context, config: ArkMaaConfig) {
   ctx.plugin(ArkMaa, config)
   ctx.plugin(toolsPlugin)
-  ctx.effect(() => ctx.ark.registerModule('ark-maa', { stage: 'P3', implemented: true, note: '探測（P0）＋執行類 maa_fight / maa_copilot（P3，tier=action；只支援 adb、未武裝由 guard deny）' }))
+  ctx.effect(() => ctx.ark.registerModule('ark-maa', { stage: 'P3', implemented: true, note: '探測（P0）＋執行類 maa_fight / maa_copilot / maa_startup（P3，tier=action；只支援 adb、未武裝由 guard deny）' }))
 }

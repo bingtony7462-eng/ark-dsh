@@ -28,7 +28,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 |---|---|---|
 | ark-core | P0 | 設定、SQLite + JSONL 落地、run_id、`ark_status`、`ark_configure`（對話內免改檔設定） |
 | ark-device | P0 + P3 | PlayCover / ADB / Windows PC（win32）後端、自動偵測、截圖；`device_tap`/`device_swipe`（tier=approval，只支援 adb，武裝＋人工批准才可能送輸入） |
-| ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile） |
+| ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`/`maa_startup`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile） |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
 | ark-guide | P2 Phase A+B+L2 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取） |
 | ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
@@ -36,8 +36,8 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-planner | P2 | 佔位（Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊十七個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`device_tap`、`device_swipe`。
-`query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
+對外註冊十八個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`。
+`query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
 武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。
 
 `ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
@@ -93,22 +93,27 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - 三份回應合計 ~2.4 MB → 快取在 `dataDir/box/penguin/{items,stages,matrix}.json`，TTL 12 小時，`refresh:true` 強制重抓。
 - 探測腳本：`scripts/probe-penguin-stats.mjs`。
 
-### P3 執行類工具（`maa_fight`／`maa_copilot`／`device_tap`／`device_swipe`）
+### P3 執行類工具（`maa_fight`／`maa_copilot`／`maa_startup`／`device_tap`／`device_swipe`）
 
 - **只支援 adb**：`runtime=win32` 會明確拒絕（PC 端 maa-cli 沒有 AttachWindow，不硬跑）；`playcover` 也拒絕。
-- **guard 是唯一開關**：未武裝時四個工具全部 deny（`[ark-guard:not-armed]`）；
+- **guard 是唯一開關**：未武裝時五個工具全部 deny（`[ark-guard:not-armed]`）；
   武裝後 `action` 放行、`approval` 轉 `ask`（由 dsh approval 服務決定，沒有服務時 fail-closed 拒絕）。
 - **資源門禁**：`stone > 0` 一律 deny（紅線、沒有批准通道，工具內也再拒一次）；`medicine` 受 `guard.medicineDailyLimit` 每日上限約束並記帳。
-- **tier**：`maa_fight`／`maa_copilot` = `action`；`device_tap`／`device_swipe` = `approval`（唯一直接送座標輸入的工具）。
-- **真實 argv（上游 2eb0f55，對應 maa-cli 0.7.8）**：
+- **tier**：`maa_fight`／`maa_copilot`／`maa_startup` = `action`；`device_tap`／`device_swipe` = `approval`（唯一直接送座標輸入的工具）。
+- **真實 argv（maa-cli 0.7.8 --help 核對）**：
   - `maa fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（位置參數；不再用 `maa run fight --stage`）
   - `maa copilot <id|路徑> [--formation] -a <serial> -p <profile>`；`--formation` 是布林開關（不吃值），
     `--support-unit-usage` 是 0–3（預設 0，只有 formation 時有效——本專案目前不傳）。
+  - `maa startup <CLIENT_TYPE> -a <serial> -p <profile>`；`CLIENT_TYPE ∈ {Official, Bilibili, Txwy, YoStarEN, YoStarJP, YoStarKR}`。
+    **不寫死 Txwy**：由 `ark-core.server` 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN），
+    可在 ark-maa config 用 `clientType` 覆寫（空＝自動推導）；推不出來就回明確錯誤。
+    `maa_startup` 支援可選 `timeout_ms`（預設 300000，10 秒~30 分鐘）。這是 `maa_fight` 在標題畫面 StageBegin 失敗時的解法：
+    先 `maa_startup` 進大廳，再 `maa_fight`。
 - **profile 預檢**：執行前先 `inspectProfile` 檢查 `$MAA_CONFIG_DIR/profiles/<name>.{toml,json,yaml}`；
   找不到就回明確錯誤並提示 `maa init -n <name>`，不會跑起來才失敗。
 - **測試不碰真程式**：`src/ark-maa/execute.ts` 與 `src/ark-device/input.ts` 都支援注入 runner，
-  測試只 spawn 專案自己的 fake fixtures（fake-maa/fake-adb），絕不執行真的 `maa-cli` fight 或 `adb shell input`。
-- 沒有做 `maa_startup`／`maa_closedown`（argv 形狀未驗證，先不亂加）。
+  測試只 spawn 專案自己的 fake fixtures（fake-maa/fake-adb），絕不執行真的 `maa-cli` fight/startup 或 `adb shell input`。
+- 沒有做 `maa_closedown`（先不亂加）。
 
 ---
 
@@ -246,7 +251,9 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類，Windows / Node 24 實測）
 
-`npm test`：108 項 — 108 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：116 項 — 116 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+
+- `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
 - `test/p3-execution.test.ts`（11 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、id 轉 maa://；fight 位置參數＋`-a`/`-p`、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 

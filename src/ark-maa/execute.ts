@@ -98,10 +98,36 @@ export function buildCopilotArgs(p: CopilotParams): BuildResult {
   return { ok: true, argv }
 }
 
+/** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
+export const CLIENT_TYPES = ['Official', 'Bilibili', 'Txwy', 'YoStarEN', 'YoStarJP', 'YoStarKR'] as const
+export type MaaClientType = (typeof CLIENT_TYPES)[number]
+
+/** ark-core server → MAA CLIENT_TYPE。推不出來就回錯誤，不亂猜。 */
+export function clientTypeForServer(server: string, override?: string): { client_type: MaaClientType } | { error: string } {
+  const wanted = (override ?? '').trim()
+  if (wanted) {
+    const hit = CLIENT_TYPES.find(c => c.toLowerCase() === wanted.toLowerCase())
+    if (!hit) return { error: `clientType 覆寫值不合法：${wanted}；可用：${CLIENT_TYPES.join(' / ')}` }
+    return { client_type: hit }
+  }
+  const map: Record<string, MaaClientType> = { cn: 'Official', tw: 'Txwy', jp: 'YoStarJP', global: 'YoStarEN' }
+  const hit = map[server]
+  if (!hit) return { error: `無法從 server=${server || '(unset)'} 推導 MAA CLIENT_TYPE；請用 ark_configure 設定 server（cn/tw/jp/global），或在 ark-maa config 設 clientType（${CLIENT_TYPES.join(' / ')}）` }
+  return { client_type: hit }
+}
+
+/** 組 startup argv：`startup <CLIENT_TYPE> -a <serial> -p <profile>`。 */
+export function buildStartupArgs(clientType: MaaClientType, address: string, profile: string): BuildResult {
+  const hit = CLIENT_TYPES.find(c => c === clientType)
+  if (!hit) return { ok: false, error: `不支援的 CLIENT_TYPE：${String(clientType)}`, hint: `可用：${CLIENT_TYPES.join(' / ')}` }
+  if (!address || !profile) return { ok: false, error: 'startup 需要 address 與 profile', hint: 'address 由 device.fightAddress() 取得；profile 由 ark-maa config 指定' }
+  return { ok: true, argv: ['startup', hit, '-a', address, '-p', profile] }
+}
+
 /** 跑 maa（或測試注入的 runner）。回合很長，給 15 分鐘上限；逾時會如實回報。 */
-export async function runMaaCommand(binary: string, argv: readonly string[]): Promise<MaaCommandResult> {
+export async function runMaaCommand(binary: string, argv: readonly string[], timeoutMs = 15 * 60 * 1000): Promise<MaaCommandResult> {
   if (MAA_EXEC_OVERRIDES.runner) return MAA_EXEC_OVERRIDES.runner(argv)
-  const r = await runCommand(binary, argv, { timeoutMs: 15 * 60 * 1000 })
+  const r = await runCommand(binary, argv, { timeoutMs })
   return {
     ok: r.ok,
     code: r.code,

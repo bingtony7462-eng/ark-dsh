@@ -43,5 +43,16 @@ export interface CopilotParams {
 }
 /** 組 copilot argv：`copilot <uri> [--formation] -a <serial> -p <profile>`。 */
 export declare function buildCopilotArgs(p: CopilotParams): BuildResult;
+/** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
+export declare const CLIENT_TYPES: readonly ["Official", "Bilibili", "Txwy", "YoStarEN", "YoStarJP", "YoStarKR"];
+export type MaaClientType = (typeof CLIENT_TYPES)[number];
+/** ark-core server → MAA CLIENT_TYPE。推不出來就回錯誤，不亂猜。 */
+export declare function clientTypeForServer(server: string, override?: string): {
+    client_type: MaaClientType;
+} | {
+    error: string;
+};
+/** 組 startup argv：`startup <CLIENT_TYPE> -a <serial> -p <profile>`。 */
+export declare function buildStartupArgs(clientType: MaaClientType, address: string, profile: string): BuildResult;
 /** 跑 maa（或測試注入的 runner）。回合很長，給 15 分鐘上限；逾時會如實回報。 */
-export declare function runMaaCommand(binary: string, argv: readonly string[]): Promise<MaaCommandResult>;
+export declare function runMaaCommand(binary: string, argv: readonly string[], timeoutMs?: number): Promise<MaaCommandResult>;

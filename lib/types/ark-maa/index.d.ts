@@ -10,6 +10,7 @@ export interface ArkMaaConfig {
     binary: string;
     fallbackBinary: string;
     profile: string;
+    clientType: string;
 }
 declare module '@deepseek-ai/cordis' {
     interface Context {
