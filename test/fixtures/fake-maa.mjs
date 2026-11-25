@@ -26,7 +26,8 @@ switch (first) {
     process.stdout.write(readFileSync(join(here, 'maa-help-v0.7.5.txt')))
     break
   case 'dir':
-    process.stdout.write('/tmp/fake-maa-config\n')
+    // 支援 'dir config'：測試可用 FAKE_MAA_CONFIG 指向臨時 config 目錄（放 profiles/<name>.toml）
+    process.stdout.write(`${process.env.FAKE_MAA_CONFIG ?? '/tmp/fake-maa-config'}\n`)
     break
   default:
     process.stderr.write(`fake-maa: refusing to run '${args.join(' ')}' in tests\n`)

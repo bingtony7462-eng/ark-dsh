@@ -5,6 +5,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { deriveRoutes } from './probe.ts';
+import { inspectProfile } from './fight.ts';
 export interface ArkMaaConfig {
     binary: string;
     fallbackBinary: string;
@@ -23,6 +24,7 @@ export interface MaaProbe {
     core_version: string | null;
     core_ready: boolean;
     config_dir: string | null;
+    profile: ReturnType<typeof inspectProfile>;
     usage: string | null;
     subcommands: string[];
     routes: ReturnType<typeof deriveRoutes> | null;
@@ -44,7 +46,7 @@ export declare class ArkMaa extends Service {
 }
 export declare const toolsPlugin: {
     name: string;
-    inject: readonly ["tools", "arkMaa", "ark"];
+    inject: readonly ["tools", "arkMaa", "arkDevice", "ark"];
     apply(ctx: Context): void;
 };
 export declare const name = "ark-maa";

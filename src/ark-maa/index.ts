@@ -11,9 +11,11 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { runCommand } from '../shared/command.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes, executionPath } from './probe.ts'
+import { inspectProfile } from './fight.ts'
 import { buildCopilotArgs, buildFightArgs, runMaaCommand } from './execute.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import type {} from '../ark-core/index.ts'
+import type {} from '../ark-device/index.ts'
 
 export interface ArkMaaConfig { binary: string; fallbackBinary: string; profile: string }
 
@@ -29,6 +31,7 @@ export interface MaaProbe {
   core_version: string | null
   core_ready: boolean
   config_dir: string | null
+  profile: ReturnType<typeof inspectProfile>
   usage: string | null
   subcommands: string[]
   routes: ReturnType<typeof deriveRoutes> | null
@@ -105,7 +108,7 @@ export class ArkMaa extends Service {
     }
     const base: MaaProbe = {
       found: false, binary: null, version_flag: null, cli_version: null, core_version: null,
-      core_ready: false, config_dir: null, usage: null, subcommands: [], routes: null,
+      core_ready: false, config_dir: null, profile: inspectProfile(null, this.config.profile), usage: null, subcommands: [], routes: null,
       probed_at: new Date().toISOString(), errors,
       install_hint: installHintForPlatform(),
     }
@@ -127,6 +130,7 @@ export class ArkMaa extends Service {
       core_version: v.core,
       core_ready: coreReady,
       config_dir: dir.ok ? dir.stdout.toString('utf8').trim() : null,
+      profile: inspectProfile(dir.ok ? dir.stdout.toString('utf8').trim() : null, this.config.profile),
       usage: parsed.usage,
       subcommands: Object.keys(parsed.commands),
       routes: Object.keys(parsed.commands).length ? deriveRoutes(parsed.commands) : null,
@@ -160,8 +164,23 @@ function tail(text: string, n = 2000): string { return text.length > n ? `…${t
 
 export const toolsPlugin = {
   name: 'ark-maa-tools',
-  inject: ['tools', 'arkMaa', 'ark'] as const,
+  inject: ['tools', 'arkMaa', 'arkDevice', 'ark'] as const,
   apply(ctx: Context) {
+    /** 執行前預檢：maa 可用＋MaaCore 就緒＋子命令存在＋ADB 目標。任何一項缺就明確報錯，不硬跑。 */
+    const preflight = async (signal: AbortSignal, route: 'fight' | 'copilot') => {
+      const probe = await ctx.arkMaa.probe(signal)
+      if (!probe.found) return { ok: false as const, reason: '找不到 maa-cli；請先安裝（見 README 的 winget / Homebrew 段落）', probe }
+      if (!probe.core_ready) return { ok: false as const, reason: probe.install_hint ?? 'MaaCore 尚未就緒，請執行 maa-cli install', probe }
+      const routeOk = route === 'fight' ? probe.routes?.fight === 'maa fight' : probe.routes?.copilot === 'maa copilot'
+      if (!routeOk) return { ok: false as const, reason: `內建 ${route} 子命令不可用（不再 fallback 到 maa run；請更新 maa-cli）`, probe }
+      let address: string
+      try {
+        address = await ctx.arkDevice.fightAddress(signal)
+      } catch (e) {
+        return { ok: false as const, reason: `無法取得 ADB 目標：${(e as Error).message}`, probe }
+      }
+      return { ok: true as const, probe, address }
+    }
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'query' }, defineTool({
       name: 'maa_probe',
       description: '探測本機 maa-cli：版本、MaaCore 是否就緒、實際子命令清單與各功能應走的命令（含自動搜尋 winget / Homebrew 安裝路徑）。唯讀。',
@@ -174,7 +193,7 @@ export const toolsPlugin = {
     // 這裡再擋一次 stone>0（縱深防禦），並把 medicine 記進 guard 的每日帳本（由 guard 的 tools/execute 記錄）。
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_fight',
-      description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。medicine 受每日上限約束，stone 一律被拒（紅線）。maa-cli 的 argv 形狀未在真機驗證，以本機 maa-cli --help 為準。',
+      description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。medicine 受每日上限約束，stone 一律被拒（紅線）。語法：maa fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>；執行前會檢查 profile 存在。',
       parameters: {
         stage: { type: 'string', description: '關卡代號，例如 "1-7"、"CE-6"' },
         times: { type: 'number', description: '跑幾次（1~50，預設 1）' },
@@ -182,12 +201,21 @@ export const toolsPlugin = {
         stone: { type: 'number', description: '源石數量；ark 紅線是 0，>0 一律被拒' },
       },
       output: { schema: openObject, render: jsonRender },
-      async execute(args) {
+      async execute(args, exec) {
         const runtime = ctx.ark.effectiveSettings().runtime
         const runtimeError = executionRuntimeError(runtime)
         if (runtimeError) return asJson({ ok: false, todo: true, reason: runtimeError, runtime })
-        const built = buildFightArgs({ stage: args.stage ?? '', times: args.times, medicine: args.medicine, stone: args.stone })
-        if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint })
+        // 縱深防禦：先拒碎石，連探測都不必做（guard 通常已在 pre-execute 擋掉）
+        if (Number(args.stone ?? 0) > 0) {
+          return asJson({ ok: false, todo: false, reason: 'stone_forbidden：ark 紅線碎石恆 0，沒有批准通道', hint: '移除 stone 或設為 0' })
+        }
+        const pf = await preflight(exec.signal, 'fight')
+        if (!pf.ok) return asJson({ ok: false, todo: true, reason: pf.reason, runtime, probe: { binary: pf.probe.binary, core_ready: pf.probe.core_ready, routes: pf.probe.routes } })
+        const built = buildFightArgs(
+          { stage: args.stage ?? '', times: args.times, medicine: args.medicine, stone: args.stone },
+          { address: pf.address, profile: ctx.arkMaa.config.profile, profileDir: pf.probe.config_dir },
+        )
+        if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint, address: pf.address, profile: ctx.arkMaa.config.profile })
         const result = await runMaaCommand(ctx.arkMaa.config.binary, built.argv)
         return asJson({
           ok: result.ok,
@@ -195,6 +223,8 @@ export const toolsPlugin = {
           reason: result.ok ? null : (result.timedOut ? 'maa 執行逾時' : (result.error ?? 'maa 執行失敗')),
           runtime,
           argv: built.argv,
+          address: pf.address,
+          profile: ctx.arkMaa.config.profile,
           exit_code: result.code,
           timed_out: result.timedOut,
           stdout_tail: tail(result.stdout),
@@ -205,13 +235,13 @@ export const toolsPlugin = {
 
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_copilot',
-      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。copilot 可給作業 id（數字／maa://id）或 JSON 字串／本機 .json 路徑；formation 選填。',
+      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。copilot 可給作業 id（數字／maa://id）或 JSON 字串／本機 .json 路徑；formation 選填（布林開關）。語法：maa copilot <uri> [--formation] -a <serial> -p <profile>；執行前會檢查 profile 存在。',
       parameters: {
         copilot: { type: 'string', description: '作業 id（例如 "12345"）、maa://12345、或 JSON 字串／本機 .json 路徑' },
         formation: { type: 'boolean', description: '是否使用編隊（formation，預設 false）' },
       },
       output: { schema: openObject, render: jsonRender },
-      async execute(args) {
+      async execute(args, exec) {
         const runtime = ctx.ark.effectiveSettings().runtime
         const runtimeError = executionRuntimeError(runtime)
         if (runtimeError) return asJson({ ok: false, todo: true, reason: runtimeError, runtime })
@@ -231,7 +261,11 @@ export const toolsPlugin = {
             return asJson({ ok: false, todo: false, reason: `寫入 copilot 暫存檔失敗：${(e as Error).message}` })
           }
         }
-        const built = buildCopilotArgs({ uri, formation: args.formation === true })
+        const pf = await preflight(exec.signal, 'copilot')
+        if (!pf.ok) return asJson({ ok: false, todo: true, reason: pf.reason, runtime, probe: { binary: pf.probe.binary, core_ready: pf.probe.core_ready, routes: pf.probe.routes } })
+        const prof = inspectProfile(pf.probe.config_dir, ctx.arkMaa.config.profile)
+        if (prof.error) return asJson({ ok: false, todo: false, reason: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` })
+        const built = buildCopilotArgs({ uri, formation: args.formation === true, address: pf.address, profile: prof.name })
         if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint })
         const result = await runMaaCommand(ctx.arkMaa.config.binary, built.argv)
         return asJson({
@@ -240,6 +274,8 @@ export const toolsPlugin = {
           reason: result.ok ? null : (result.timedOut ? 'maa 執行逾時' : (result.error ?? 'maa 執行失敗')),
           runtime,
           argv: built.argv,
+          address: pf.address,
+          profile: prof.name,
           exit_code: result.code,
           timed_out: result.timedOut,
           stdout_tail: tail(result.stdout),
