@@ -226,7 +226,7 @@ test('P3 maa_copilot：JSON 落地成檔；--formation 是布林開關、-a/-p �
     const r2 = await b.call('maa_copilot', { copilot: '12345' })
     const v2 = r2.value as any
     assert.equal(v2.ok, true)
-    assert.deepEqual(v2.argv, ['copilot', 'maa://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual(v2.argv, ['copilot', 'prts://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(maa.calls.length, 2)
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
@@ -304,12 +304,12 @@ test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺�
     assert.match((noProfile as any).error, /maa init -n tw-local/)
 
     const copilot = buildCopilotArgs({ uri: '12345', address: SERIAL, profile: PROFILE })
-    assert.deepEqual((copilot as any).argv, ['copilot', 'maa://12345', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual((copilot as any).argv, ['copilot', 'prts://12345', '-a', SERIAL, '-p', PROFILE])
     const copilotForm = buildCopilotArgs({ uri: 'D:\\x\\copilot.json', formation: true, address: SERIAL, profile: PROFILE })
     assert.deepEqual((copilotForm as any).argv, ['copilot', 'D:\\x\\copilot.json', '--formation', '-a', SERIAL, '-p', PROFILE])
     // 給了 clientType 才帶旗標（純函式層不自己猜客戶端）
     const copilotTw = buildCopilotArgs({ uri: '12345', address: SERIAL, profile: PROFILE, clientType: 'Txwy' })
-    assert.deepEqual((copilotTw as any).argv, ['copilot', 'maa://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual((copilotTw as any).argv, ['copilot', 'prts://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(buildCopilotArgs({ uri: 'nope', address: SERIAL, profile: PROFILE }).ok, false)
 
     // 不再 fallback 到 maa run
@@ -373,6 +373,51 @@ test('P3 client-type：fight/copilot 一定要帶（不帶會被當國服認）�
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
     env.restore()
+  }
+})
+
+test('P3 copilot URI：純數字轉 prts://、prts:// 原樣、舊 maa:// 透傳並標 deprecated、其他 scheme 拒絕', () => {
+  const base = { address: SERIAL, profile: PROFILE }
+  assert.deepEqual((buildCopilotArgs({ uri: '31061', ...base }) as any).argv, ['copilot', 'prts://31061', '-a', SERIAL, '-p', PROFILE])
+  assert.equal((buildCopilotArgs({ uri: '31061', ...base }) as any).deprecated_format, undefined)
+
+  assert.deepEqual((buildCopilotArgs({ uri: 'prts://31061', ...base }) as any).argv, ['copilot', 'prts://31061', '-a', SERIAL, '-p', PROFILE])
+  assert.deepEqual((buildCopilotArgs({ uri: 'prts://s31061', ...base }) as any).argv, ['copilot', 'prts://s31061', '-a', SERIAL, '-p', PROFILE])
+  assert.equal((buildCopilotArgs({ uri: 'prts://s31061', ...base }) as any).deprecated_format, undefined)
+
+  const old = buildCopilotArgs({ uri: 'maa://31061', ...base }) as any
+  assert.deepEqual(old.argv, ['copilot', 'maa://31061', '-a', SERIAL, '-p', PROFILE])
+  assert.equal(old.deprecated_format, true)
+  const oldSet = buildCopilotArgs({ uri: 'maa://31061s', ...base }) as any
+  assert.equal(oldSet.deprecated_format, true)
+  assert.deepEqual(oldSet.argv, ['copilot', 'maa://31061s', '-a', SERIAL, '-p', PROFILE])
+
+  const https = buildCopilotArgs({ uri: 'https://evil.example.com/x', ...base })
+  assert.equal(https.ok, false)
+  assert.match((https as any).hint, /prts:\/\//)
+  assert.match((https as any).error, /不合法/)
+
+  const json = buildCopilotArgs({ uri: 'D:\\tmp\\copilot.json', ...base }) as any
+  assert.deepEqual(json.argv, ['copilot', 'D:\\tmp\\copilot.json', '-a', SERIAL, '-p', PROFILE])
+})
+
+test('P3 copilot：maa:// 舊格式在工具輸出會標 deprecated_format（仍照樣透傳）', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const b = await boot({ runtime: 'adb', server: 'tw', profile: PROFILE, guard: ARMED })
+  try {
+    const old = (await b.call('maa_copilot', { copilot: 'maa://31061' })).value as any
+    assert.equal(old.ok, true)
+    assert.equal(old.deprecated_format, true)
+    assert.deepEqual(old.argv, ['copilot', 'maa://31061', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
+    const fresh = (await b.call('maa_copilot', { copilot: 'prts://31061' })).value as any
+    assert.equal(fresh.deprecated_format, false)
+    assert.equal(fresh.argv[1], 'prts://31061')
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+    await b.dispose()
   }
 })
 

@@ -30,13 +30,13 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-device | P0 + P3 | PlayCover / ADB / Windows PC（win32）後端、自動偵測、截圖；`device_tap`/`device_swipe`（tier=approval，只支援 adb，武裝＋人工批准才可能送輸入） |
 | ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`/`maa_startup`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile） |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
-| ark-guide | P2 Phase A+B+L2 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取） |
+| ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
 | ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
 | ark-planner | P2 | 佔位（Phase C 未做） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊十八個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`。
+對外註冊十九個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`。
 `query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
 武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。
 
@@ -93,6 +93,17 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - 三份回應合計 ~2.4 MB → 快取在 `dataDir/box/penguin/{items,stages,matrix}.json`，TTL 12 小時，`refresh:true` 強制重抓。
 - 探測腳本：`scripts/probe-penguin-stats.mjs`。
 
+### L3：`guide_fetch_bili`（B 站影片 → 作業碼）
+
+探測事實見 [`docs/bilibili-l3-probe.md`](docs/bilibili-l3-probe.md)（2026-11-26）。
+- **兩支端點的 UA 要求相反**：`web-interface/view` **不要自訂 UA**（自訂 Chrome UA → 412）；
+  `reply/main` **要帶瀏覽器 UA**（預設 UA → `code:-352`）。實作在 `src/ark-guide/bili.ts`。
+- 抽 `prts://` 與 `maa://` 作業碼（中文標點會斷乾淨）；desc 與置頂評論都掃，重複的碼去重（desc 優先）。
+- 風控（HTTP 412／`-352`／`12002`）→ `ok:false` + `risk_control` + hint，**不拋錯**。
+- 只允許 `api.bilibili.com`：從輸入解析 BV/av 後自己組 URL，其他主機／scheme 直接拒絕、零請求；
+  不帶 cookie、不跟隨轉址、逾時 8 秒。
+- 輸出：`{ok, video:{bvid,aid,title,owner,pubdate}, codes:[{code,source,author}], fetches, risk_control?, hint}`。
+
 ### P3 執行類工具（`maa_fight`／`maa_copilot`／`maa_startup`／`device_tap`／`device_swipe`）
 
 - **只支援 adb**：`runtime=win32` 會明確拒絕（PC 端 maa-cli 沒有 AttachWindow，不硬跑）；`playcover` 也拒絕。
@@ -102,7 +113,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - **tier**：`maa_fight`／`maa_copilot`／`maa_startup` = `action`；`device_tap`／`device_swipe` = `approval`（唯一直接送座標輸入的工具）。
 - **真實 argv（maa-cli 0.7.8 --help 核對）**：
   - `maa fight [<stage>] --times N --medicine M --stone 0 -a <serial> -p <profile>`（位置參數；**省略 stage＝打目前/上次那關**——用來把「章節導航壞掉」和「戰鬥本體」切開診斷；不再用 `maa run fight --stage`）
-  - `maa copilot <id|路徑> [--formation] -a <serial> -p <profile>`；`--formation` 是布林開關（不吃值），
+  - `maa copilot <prts://id|路徑> [--formation] -a <serial> -p <profile>`；純數字 id 自動轉 `prts://<id>`；`prts://s<id>`（作業集）與舊 `maa://<id>`（透傳並標 `deprecated_format`）都接受；其他 scheme 拒絕。`--formation` 是布林開關（不吃值），
     `--support-unit-usage` 是 0–3（預設 0，只有 formation 時有效——本專案目前不傳）。
   - `maa startup <CLIENT_TYPE> -a <serial> -p <profile>`；`CLIENT_TYPE ∈ {Official, Bilibili, Txwy, YoStarEN, YoStarJP, YoStarKR}`。
     **不寫死 Txwy**：由 `ark-core.server` 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN），
@@ -257,13 +268,13 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類，Windows / Node 24 實測）
+## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3，Windows / Node 24 實測）
 
-`npm test`：117 項 — 117 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：128 項 — 128 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
-- `test/p3-execution.test.ts`（12 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、id 轉 maa://；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
+- `test/p3-guide-bili.test.ts`（8 項）：desc 抽碼、置頂評論抽碼、去重、412 風控、-352/12002 風控、非 bilibili 主機零請求、中文標點、無碼 hint、工具層未武裝可用且 tier=query。**測試全程注入 fetcher，不打真網路。**\n\n- `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
 - `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 

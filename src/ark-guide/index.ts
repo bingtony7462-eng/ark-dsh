@@ -10,9 +10,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asJson, jsonRender, registerArkTool } from '../shared/tool-helpers.ts'
+import { asJson, jsonRender, openObject, registerArkTool } from '../shared/tool-helpers.ts'
 import { GUIDE_FORMAT, GUIDE_HOW_TO_IMPORT, loadGuides, normalizeGuideEntries, searchGuides } from './library.ts'
 import { cacheFileName, readRemoteCache, searchRemoteGuides, toGuideEntries, writeRemoteCache } from './remote.ts'
+import { fetchBiliGuides } from './bili.ts'
 import type {} from '../ark-core/index.ts'
 
 const nullableString = { oneOf: [{ type: 'string' }, { type: 'null' }] } as const
@@ -116,7 +117,7 @@ export function apply(ctx: Context) {
   ctx.effect(() => ctx.ark.registerModule('ark-guide', {
     stage: 'P2',
     implemented: true,
-    note: `L1 本地作業庫（dataDir/guides/*.json）：guide_search + guide_import；L2 遠端檢索：guide_search_remote（分頁掃描+客戶端關卡過濾+本地快取；站方無關卡篩選端點，見 docs/copilot-search-probe.md）`,
+    note: `L1 本地作業庫（dataDir/guides/*.json）：guide_search + guide_import；L2 遠端檢索：guide_search_remote；L3：guide_fetch_bili（抓 B 站影片簡介＋置頂評論抽 prts:// 作業碼；見 docs/bilibili-l3-probe.md）`,
   }))
 
   ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'query' }, defineTool({
@@ -277,6 +278,21 @@ export function apply(ctx: Context) {
         cached: false,
         cache: { file, ttl_ms: ttl, written: cachePath !== null, path: cachePath },
       })
+    },
+  })))
+
+  // L3：B 站影片簡介＋置頂評論 → 抽 prts:// 作業碼（給 maa_copilot 用）。
+  // 只連 api.bilibili.com；view 端點不自訂 UA（自訂會 412）、reply 端點要瀏覽器 UA（預設會 -352）。
+  ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'query' }, defineTool({
+    name: 'guide_fetch_bili',
+    description: '抓 B 站影片的簡介與置頂評論，抽出 prts://／maa:// 作業碼候選（給 maa_copilot 用）。只接受 BV 號／av 號／bilibili.com 影片連結；只連 api.bilibili.com；逾時 8 秒。被 B 站風控（412／-352／12002）會回 ok:false 與 risk_control，不拋錯。',
+    parameters: {
+      video: { type: 'string', description: 'BV 號（BV1xxxxxxxxx）、av 號（av31061）或 bilibili.com/video/… 連結', required: true },
+    },
+    output: { schema: openObject, render: jsonRender },
+    async execute(args) {
+      const result = await fetchBiliGuides(String(args.video ?? ''))
+      return reply(result)
     },
   })))
 }
