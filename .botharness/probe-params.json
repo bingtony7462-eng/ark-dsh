@@ -1,0 +1,233 @@
+{
+  "tool": "probe-copilot-query-params",
+  "generated_at": "2026-11-24T12:26:10.886Z",
+  "base": "https://prts.maa.plus",
+  "stage": "1-7",
+  "cases": [
+    {
+      "name": "no params",
+      "url": "https://prts.maa.plus/copilot/query",
+      "status": 200,
+      "ms": 183,
+      "bytes": 23345,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 10,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "page=1&limit=5",
+      "url": "https://prts.maa.plus/copilot/query?page=1&limit=5",
+      "status": 200,
+      "ms": 89,
+      "bytes": 5857,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 5,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "stage=1-7",
+      "url": "https://prts.maa.plus/copilot/query?stage=1-7",
+      "status": 200,
+      "ms": 93,
+      "bytes": 23345,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 10,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "level=1-7",
+      "url": "https://prts.maa.plus/copilot/query?level=1-7",
+      "status": 200,
+      "ms": 86,
+      "bytes": 23345,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 10,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "keyword=1-7",
+      "url": "https://prts.maa.plus/copilot/query?keyword=1-7",
+      "status": 200,
+      "ms": 78,
+      "bytes": 23345,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 10,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "query=1-7",
+      "url": "https://prts.maa.plus/copilot/query?query=1-7",
+      "status": 200,
+      "ms": 89,
+      "bytes": 23345,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 10,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "stage=NOT-A-STAGE-999",
+      "url": "https://prts.maa.plus/copilot/query?stage=NOT-A-STAGE-999",
+      "status": 200,
+      "ms": 85,
+      "bytes": 23345,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 10,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "page=2&limit=5",
+      "url": "https://prts.maa.plus/copilot/query?page=2&limit=5",
+      "status": 200,
+      "ms": 95,
+      "bytes": 17564,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 2,
+      "has_next": true,
+      "items": 5,
+      "first": {
+        "id": 110830,
+        "views": 15,
+        "upload_time": "2026-11-24T15:57:09",
+        "uploader": "Dtr1ay",
+        "doc": {
+          "stage_name": "act46side_ex03",
+          "title": "雪山降临1101 - OS-EX-3 - 御外敌",
+          "actions": null
+        }
+      }
+    },
+    {
+      "name": "limit=500",
+      "url": "https://prts.maa.plus/copilot/query?limit=500",
+      "status": 200,
+      "ms": 142,
+      "bytes": 1172640,
+      "rate_limit_headers": {},
+      "json": true,
+      "status_code": 200,
+      "total": 45070,
+      "page": 1,
+      "has_next": true,
+      "items": 500,
+      "first": {
+        "id": 110861,
+        "views": 16,
+        "upload_time": "2026-11-24T19:34:44",
+        "uploader": "h4231",
+        "doc": {
+          "stage_name": "act46side_ex08",
+          "title": "雪山降临1101 - OS-EX-8 - 以人的名",
+          "actions": null
+        }
+      }
+    }
+  ]
+}

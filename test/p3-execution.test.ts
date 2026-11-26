@@ -90,7 +90,7 @@ test('P3 武裝後 action 放行：maa_fight 位置參數＋-a/-p，medicine 進
     const v = r.value as any
     assert.equal(v.ok, true)
     // 真實語法：fight 是子命令，stage 是位置參數；run 只吃 <TASK>，不吃 --stage
-    assert.deepEqual(v.argv, ['fight', '1-7', '--times', '3', '--medicine', '1', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual(v.argv, ['fight', '1-7', '--times', '3', '--medicine', '1', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(v.argv[0], 'fight')
     assert.ok(!v.argv.includes('run'), '不得再組出 maa run fight')
     assert.equal(maa.calls.length, 1)
@@ -221,12 +221,12 @@ test('P3 maa_copilot：JSON 落地成檔；--formation 是布林開關、-a/-p �
     assert.equal(v1.argv[0], 'copilot')
     assert.match(v1.argv[1], /copilot-[0-9a-f]+\.json$/)
     assert.ok(existsSync(v1.argv[1]), 'JSON 應先寫成暫存檔')
-    assert.deepEqual(v1.argv.slice(2), ['--formation', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual(v1.argv.slice(2), ['--formation', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
 
     const r2 = await b.call('maa_copilot', { copilot: '12345' })
     const v2 = r2.value as any
     assert.equal(v2.ok, true)
-    assert.deepEqual(v2.argv, ['copilot', 'maa://12345', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual(v2.argv, ['copilot', 'maa://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(maa.calls.length, 2)
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
@@ -244,11 +244,11 @@ test('P3 maa_fight：stage 可省略（打目前/上次那關），argv 直接�
     const omitted = await b.call('maa_fight', {})
     const v = omitted.value as any
     assert.equal(v.ok, true, JSON.stringify(v))
-    assert.deepEqual(v.argv, ['fight', '--times', '1', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual(v.argv, ['fight', '--times', '1', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.ok(!v.argv.includes(undefined as any) && !v.argv.includes(''), '不得塞空字串或 undefined')
 
     const given = await b.call('maa_fight', { stage: '1-7', times: 2 })
-    assert.deepEqual((given.value as any).argv, ['fight', '1-7', '--times', '2', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual((given.value as any).argv, ['fight', '1-7', '--times', '2', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(maa.calls.length, 2)
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
@@ -269,7 +269,7 @@ test('P3 maa_fight：非法 stage 與 times 邊界（照真實位置參數）', 
     const clamped = await b.call('maa_fight', { stage: 'CE-6', times: 999, medicine: -3 })
     const v = clamped.value as any
     assert.equal(v.ok, true)
-    assert.deepEqual(v.argv, ['fight', 'CE-6', '--times', '50', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual(v.argv, ['fight', 'CE-6', '--times', '50', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(maa.calls.length, 1)
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
@@ -307,6 +307,9 @@ test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺�
     assert.deepEqual((copilot as any).argv, ['copilot', 'maa://12345', '-a', SERIAL, '-p', PROFILE])
     const copilotForm = buildCopilotArgs({ uri: 'D:\\x\\copilot.json', formation: true, address: SERIAL, profile: PROFILE })
     assert.deepEqual((copilotForm as any).argv, ['copilot', 'D:\\x\\copilot.json', '--formation', '-a', SERIAL, '-p', PROFILE])
+    // 給了 clientType 才帶旗標（純函式層不自己猜客戶端）
+    const copilotTw = buildCopilotArgs({ uri: '12345', address: SERIAL, profile: PROFILE, clientType: 'Txwy' })
+    assert.deepEqual((copilotTw as any).argv, ['copilot', 'maa://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
     assert.equal(buildCopilotArgs({ uri: 'nope', address: SERIAL, profile: PROFILE }).ok, false)
 
     // 不再 fallback 到 maa run
@@ -323,6 +326,52 @@ test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺�
     assert.match(inputBackendError('win32')!, /PC 端/)
     assert.equal(inputBackendError('adb'), null)
   } finally {
+    env.restore()
+  }
+})
+
+test('P3 client-type：fight/copilot 一定要帶（不帶會被當國服認），server 推不出來就 fail-fast 不跑', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  try {
+    // server=tw → --client-type Txwy（2026-11-26 實測：不帶時台服卡在 Fight@GoLastBattle）
+    const tw = await boot({ runtime: 'adb', profile: PROFILE, server: 'tw', guard: ARMED })
+    try {
+      const fight = await tw.call('maa_fight', { stage: '1-7' })
+      const fv = fight.value as any
+      assert.equal(fv.ok, true, JSON.stringify(fv))
+      assert.ok(fv.argv.includes('--client-type'), 'fight argv 必須帶 --client-type')
+      assert.equal(fv.argv[fv.argv.indexOf('--client-type') + 1], 'Txwy')
+      assert.equal(fv.client_type, 'Txwy')
+      const cop = await tw.call('maa_copilot', { copilot: '12345' })
+      assert.equal((cop.value as any).client_type, 'Txwy')
+      assert.ok((cop.value as any).argv.includes('--client-type'))
+    } finally { await tw.dispose() }
+
+    // 其他服也照推導走
+    for (const [server, want] of [['cn', 'Official'], ['jp', 'YoStarJP'], ['global', 'YoStarEN']] as const) {
+      const b = await boot({ runtime: 'adb', profile: PROFILE, server, guard: ARMED })
+      try {
+        const v = (await b.call('maa_fight', { stage: '1-7' })).value as any
+        assert.equal(v.client_type, want, `${server} → ${want}`)
+        assert.equal(v.argv[v.argv.indexOf('--client-type') + 1], want)
+      } finally { await b.dispose() }
+    }
+
+    // server 推不出來（unset）：明確報錯、不 spawn runner（否則會用國服資源亂跑）
+    const before = maa.calls.length
+    const bad = await boot({ runtime: 'adb', profile: PROFILE, server: 'unset', guard: ARMED })
+    try {
+      const r = await bad.call('maa_fight', { stage: '1-7' })
+      assert.equal(r.isError, false)
+      const v = r.value as any
+      assert.equal(v.ok, false)
+      assert.match(v.reason, /CLIENT_TYPE|server/)
+      assert.equal(maa.calls.length, before, '推不出 client type 時不得真的執行')
+    } finally { await bad.dispose() }
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
     env.restore()
   }
 })

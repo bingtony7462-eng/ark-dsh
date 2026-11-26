@@ -18,6 +18,11 @@ export interface FightParams {
     times?: number;
     medicine?: number;
     stone?: number;
+    /**
+     * maa-cli 的 --client-type（Official/Txwy/…）。不帶的話 MaaCore 會用預設（國服）資源，
+     * 台服畫面全部認不出來——2026-11-26 實測：不帶時卡在 Fight@GoLastBattle（簡繁 OCR 不符）。
+     */
+    clientType?: MaaClientType;
 }
 /** 執行前的裝置／profile 資訊（由工具層先取得）。 */
 export interface FightPreflight {
@@ -45,8 +50,10 @@ export interface CopilotParams {
     formation?: boolean;
     address: string;
     profile: string;
+    /** 同 fight：不帶 MaaCore 會用國服資源，台服畫面認不出來。 */
+    clientType?: MaaClientType;
 }
-/** 組 copilot argv：`copilot <uri> [--formation] -a <serial> -p <profile>`。 */
+/** 組 copilot argv：`copilot <uri> [--formation] [--client-type T] -a <serial> -p <profile>`。 */
 export declare function buildCopilotArgs(p: CopilotParams): BuildResult;
 /** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
 export declare const CLIENT_TYPES: readonly ["Official", "Bilibili", "Txwy", "YoStarEN", "YoStarJP", "YoStarKR"];

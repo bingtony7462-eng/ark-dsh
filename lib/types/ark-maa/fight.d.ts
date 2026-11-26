@@ -2,6 +2,7 @@ export interface FightRequest {
     stage: string;
     times: number;
     medicine: number;
+    clientType?: string;
 }
 export declare function inspectProfile(dir: string | null, name: string): {
     name: string;

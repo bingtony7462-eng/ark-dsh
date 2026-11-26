@@ -196,7 +196,7 @@ export const toolsPlugin = {
     // 這裡再擋一次 stone>0（縱深防禦），並把 medicine 記進 guard 的每日帳本（由 guard 的 tools/execute 記錄）。
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_fight',
-      description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。**stage 可省略：省略＝打目前/上次那關（maa-cli 的 STAGE 位置參數 leave empty），可能不是你要的關卡**。medicine 受每日上限約束，stone 一律被拒（紅線）。語法：maa fight [<stage>] --times N --medicine M --stone 0 -a <serial> -p <profile>；執行前會檢查 profile 存在。',
+      description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。**stage 可省略：省略＝打目前/上次那關（maa-cli 的 STAGE 位置參數 leave empty），可能不是你要的關卡**。medicine 受每日上限約束，stone 一律被拒（紅線）。語法：maa fight [<stage>] --times N --medicine M --stone 0 --client-type <T> -a <serial> -p <profile>；CLIENT_TYPE 由 server 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN，可用 ark-maa config.clientType 覆寫），不帶會把台服當國服認。執行前會檢查 profile 存在。',
       parameters: {
         stage: { type: 'string', description: '選填：關卡代號（例如 "1-7"、"CE-6"）；省略＝打目前/上次那關，可能不是你要的關卡' },
         times: { type: 'number', description: '跑幾次（1~50，預設 1）' },
@@ -214,8 +214,10 @@ export const toolsPlugin = {
         }
         const pf = await preflight(exec.signal, 'fight')
         if (!pf.ok) return asJson({ ok: false, todo: true, reason: pf.reason, runtime, probe: { binary: pf.probe.binary, core_ready: pf.probe.core_ready, routes: pf.probe.routes } })
+        const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
+        if ('error' in ct) return asJson({ ok: false, todo: true, reason: ct.error, server: ctx.ark.effectiveSettings().server })
         const built = buildFightArgs(
-          { stage: args.stage ?? '', times: args.times, medicine: args.medicine, stone: args.stone },
+          { stage: args.stage ?? '', times: args.times, medicine: args.medicine, stone: args.stone, clientType: ct.client_type },
           { address: pf.address, profile: ctx.arkMaa.config.profile, profileDir: pf.probe.config_dir },
         )
         if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint, address: pf.address, profile: ctx.arkMaa.config.profile })
@@ -228,6 +230,7 @@ export const toolsPlugin = {
           argv: built.argv,
           address: pf.address,
           profile: ctx.arkMaa.config.profile,
+          client_type: ct.client_type,
           exit_code: result.code,
           timed_out: result.timedOut,
           stdout_tail: tail(result.stdout),
@@ -268,7 +271,9 @@ export const toolsPlugin = {
         if (!pf.ok) return asJson({ ok: false, todo: true, reason: pf.reason, runtime, probe: { binary: pf.probe.binary, core_ready: pf.probe.core_ready, routes: pf.probe.routes } })
         const prof = inspectProfile(pf.probe.config_dir, ctx.arkMaa.config.profile)
         if (prof.error) return asJson({ ok: false, todo: false, reason: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` })
-        const built = buildCopilotArgs({ uri, formation: args.formation === true, address: pf.address, profile: prof.name })
+        const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
+        if ('error' in ct) return asJson({ ok: false, todo: true, reason: ct.error, server: ctx.ark.effectiveSettings().server })
+        const built = buildCopilotArgs({ uri, formation: args.formation === true, address: pf.address, profile: prof.name, clientType: ct.client_type })
         if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint })
         const result = await runMaaCommand(ctx.arkMaa.config.binary, built.argv)
         return asJson({
@@ -279,6 +284,7 @@ export const toolsPlugin = {
           argv: built.argv,
           address: pf.address,
           profile: prof.name,
+          client_type: ct.client_type,
           exit_code: result.code,
           timed_out: result.timedOut,
           stdout_tail: tail(result.stdout),

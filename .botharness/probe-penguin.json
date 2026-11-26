@@ -1,0 +1,88 @@
+{
+  "tool": "probe-penguin-stats",
+  "generated_at": "2026-11-24T12:49:24.170Z",
+  "note": "只做 GET；server=TW 預期 400（台服沒有企鵝物流統計）",
+  "probes": [
+    {
+      "url": "https://penguin-stats.io/PenguinStats/api/v2/items",
+      "status": 200,
+      "ms": 187,
+      "bytes": 71928,
+      "content_type": "application/json",
+      "server": "cloudflare",
+      "rate_limit": {},
+      "json": true,
+      "shape": "array",
+      "length": 155,
+      "sample_keys": [
+        "itemId",
+        "name",
+        "name_i18n",
+        "existence",
+        "itemType",
+        "sortId",
+        "rarity",
+        "groupID",
+        "spriteCoord",
+        "alias",
+        "pron"
+      ],
+      "sample": "{\"itemId\":\"2001\",\"name\":\"基础作战记录\",\"name_i18n\":{\"en\":\"Drill Battle Record\",\"ja\":\"入門作戦記録\",\"ko\":\"기초작전기록\",\"zh\":\"基础作战记录\"},\"existence\":{\"CN\":{\"exist\":true},\"JP\":{\"exist\":true},\"KR\":{\"exist\":true},\"US\":{\"exist\":true}},\"itemType\":\"CARD_EXP\",\"sortId\":20004,\"rarity\":1,\"groupID\":\"exp\",\"spriteCoord\":[0,0],\"alias"
+    },
+    {
+      "url": "https://penguin-stats.io/PenguinStats/api/v2/stages?server=CN",
+      "status": 200,
+      "ms": 98,
+      "bytes": 1329989,
+      "content_type": "application/json",
+      "server": "cloudflare",
+      "rate_limit": {},
+      "json": true,
+      "shape": "array",
+      "length": 1640,
+      "sample_keys": [
+        "stageId",
+        "zoneId",
+        "stageType",
+        "code",
+        "code_i18n",
+        "apCost",
+        "existence",
+        "minClearTime",
+        "dropInfos"
+      ],
+      "sample": "{\"stageId\":\"main_00-01\",\"zoneId\":\"main_0\",\"stageType\":\"MAIN\",\"code\":\"0-1\",\"code_i18n\":{\"en\":\"0-1\",\"ja\":\"0-1\",\"ko\":\"0-1\",\"zh\":\"0-1\"},\"apCost\":6,\"existence\":{\"CN\":{\"exist\":true},\"JP\":{\"exist\":true},\"KR\":{\"exist\":true},\"US\":{\"exist\":true}},\"minClearTime\":63700,\"dropInfos\":[{\"itemId\":\"2001\",\"dropType\":\""
+    },
+    {
+      "url": "https://penguin-stats.io/PenguinStats/api/v2/result/matrix?server=CN&show_closed_zones=false",
+      "status": 200,
+      "ms": 140,
+      "bytes": 1010442,
+      "content_type": "application/json",
+      "server": "cloudflare",
+      "rate_limit": {},
+      "json": true,
+      "shape": [
+        "matrix"
+      ],
+      "matrix_length": 8102,
+      "sample": "{\"stageId\":\"act18d0_07_perm\",\"itemId\":\"30051\",\"times\":2578,\"quantity\":896,\"stdDev\":0.4762,\"start\":1620244800000,\"end\":null}"
+    },
+    {
+      "url": "https://penguin-stats.io/PenguinStats/api/v2/result/matrix?server=TW&show_closed_zones=false",
+      "status": 400,
+      "ms": 60,
+      "bytes": 212,
+      "content_type": "application/json",
+      "server": "cloudflare",
+      "rate_limit": {},
+      "json": true,
+      "shape": [
+        "code",
+        "message",
+        "violations"
+      ],
+      "sample": "{\"code\":\"INVALID_REQUEST\",\"message\":\"invalid request: some or all request parameters are invalid\",\"violations\":[{\"field\":\"request.Server\",\"violation\":\"arkserver\",\"message\":\"Server must be one of [CN US JP KR]\"}]}"
+    }
+  ]
+}

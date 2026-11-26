@@ -6,6 +6,11 @@
  *   - 正確是 `maa fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（上游 2eb0f55）。
  *   - `maa copilot <URI> [--formation] -a <serial> -p <profile>`；`--formation` 是布林開關（不吃值），
  *     `--support-unit-usage <0-3>` 只在 formation 時有效（預設 0，不用 support）。
+ *   - **`--client-type <Official|Bilibili|Txwy|YoStarEN|YoStarJP|YoStarKR>` 一定要帶**（fight/copilot 都有）：
+ *     不帶時 MaaCore 只載 base 資源、不載 `global/<client>/resource`，台服會被當國服認
+ *     （asst.log 完全沒有 `load resource\global\txwy\...`）。2026-11-26 實測：不帶→卡在
+ *     Fight@GoLastBattle（OCR 認到繁中「前往上一次作戰」，但比對的是簡中「前往上一次作战」）；
+ *     帶上→1-7 兩分鐘正常打完。profile 的 `[connection] config=` 是 adb 連線設定名，不是客戶端。
  *
  * 測試絕不真的 spawn：注入 `MAA_EXEC_OVERRIDES.runner`。
  */
@@ -34,6 +39,11 @@ export interface FightParams {
   times?: number
   medicine?: number
   stone?: number
+  /**
+   * maa-cli 的 --client-type（Official/Txwy/…）。不帶的話 MaaCore 會用預設（國服）資源，
+   * 台服畫面全部認不出來——2026-11-26 實測：不帶時卡在 Fight@GoLastBattle（簡繁 OCR 不符）。
+   */
+  clientType?: MaaClientType
 }
 
 /** 執行前的裝置／profile 資訊（由工具層先取得）。 */
@@ -68,6 +78,7 @@ export function buildFightArgs(p: FightParams, preflight: FightPreflight): Build
   }
   const times = intIn(p.times, 1, 50, 1)
   const medicine = intIn(p.medicine, 0, 99, 0)
+  const clientType = p.clientType && CLIENT_TYPES.includes(p.clientType) ? p.clientType : null
   const stage = String(p.stage ?? '').trim()
   if (!stage) {
     // 省略 stage：直接組沒有位置參數的 argv（不塞 '' / 'undefined'）。
@@ -75,10 +86,13 @@ export function buildFightArgs(p: FightParams, preflight: FightPreflight): Build
     if (!preflight.address || /^-|[\s\0]/.test(preflight.address)) {
       return { ok: false, error: '無效的 ADB 序號', hint: 'address 由 device.fightAddress() 取得；請確認 adb serial 設定' }
     }
-    return { ok: true, argv: ['fight', '--times', String(times), '--medicine', String(medicine), '--stone', '0', '-a', preflight.address, '-p', prof.name] }
+    const argv = ['fight', '--times', String(times), '--medicine', String(medicine), '--stone', '0']
+    if (clientType) argv.push('--client-type', clientType)
+    argv.push('-a', preflight.address, '-p', prof.name)
+    return { ok: true, argv }
   }
   try {
-    const input: FightRequest = { stage, times, medicine }
+    const input: FightRequest = { stage, times, medicine, ...(clientType ? { clientType } : {}) }
     return { ok: true, argv: fightArgv(input, preflight.address, prof.name) }
   } catch (e) {
     const msg = (e as Error).message
@@ -92,9 +106,11 @@ export interface CopilotParams {
   formation?: boolean
   address: string
   profile: string
+  /** 同 fight：不帶 MaaCore 會用國服資源，台服畫面認不出來。 */
+  clientType?: MaaClientType
 }
 
-/** 組 copilot argv：`copilot <uri> [--formation] -a <serial> -p <profile>`。 */
+/** 組 copilot argv：`copilot <uri> [--formation] [--client-type T] -a <serial> -p <profile>`。 */
 export function buildCopilotArgs(p: CopilotParams): BuildResult {
   const uri = String(p.uri ?? '').trim()
   if (!uri) return { ok: false, error: 'copilot 需要 id 或 JSON／路徑', hint: '參數：{ copilot: "12345" } 或 { copilot: "<JSON 字串>" }' }
@@ -106,6 +122,7 @@ export function buildCopilotArgs(p: CopilotParams): BuildResult {
   }
   const argv = ['copilot', normalized]
   if (p.formation) argv.push('--formation')
+  if (p.clientType && CLIENT_TYPES.includes(p.clientType)) argv.push('--client-type', p.clientType)
   argv.push('-a', p.address, '-p', p.profile)
   return { ok: true, argv }
 }

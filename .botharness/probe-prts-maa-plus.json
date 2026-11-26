@@ -1,0 +1,181 @@
+{
+  "tool": "probe-copilot-search",
+  "generated_at": "2026-11-24T12:25:41.819Z",
+  "stage": "1-7",
+  "timeout_ms": 8000,
+  "note": "只做 GET；200 不代表是「按關卡搜尋」端點，需人工判讀 body_preview / json_parseable。",
+  "sites": [
+    {
+      "base": "https://prts.maa.plus",
+      "root": {
+        "url": "https://prts.maa.plus/",
+        "ok": true,
+        "status": 200,
+        "ms": 1076,
+        "headers": {
+          "content-length": "72",
+          "content-type": "application/json",
+          "server": "WAFPRO"
+        },
+        "bytes": 72,
+        "json_parseable": true,
+        "body_preview": "{\"statusCode\":200,\"message\":\"Maa Copilot Server is Running\",\"data\":null}"
+      },
+      "hints": [],
+      "probes": [
+        {
+          "url": "https://prts.maa.plus/copilot/search?stage=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 58,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/copilot/search?keyword=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 8,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/copilot/query?stage=1-7",
+          "ok": true,
+          "status": 200,
+          "ms": 95,
+          "headers": {
+            "content-type": "application/json",
+            "server": "WAFPRO"
+          },
+          "bytes": 23345,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":200,\"data\":{\"has_next\":true,\"page\":1,\"total\":45070,\"data\":[{\"id\":110861,\"type\":\"PRTS\",\"upload_time\":\"2026-11-24T19:34:44\",\"uploader_id\":\"41234\",\"uploader\":\"h4231\",\"views\":16,\"hot_score\":0.0,\"available\":true,\"rating_level\":10,\"not_enough_rating\":true,\"rating_ratio\":1.0,\"rating_type\":0,\"comments_count\":0,\"content\":\"{\\\"version\\\":3,\\\"minimum_required\\\":\\\"v6.0.0\\\",\\\"doc\\\":{\\\"title\\\":\\\"雪山"
+        },
+        {
+          "url": "https://prts.maa.plus/copilot/query?keyword=1-7",
+          "ok": true,
+          "status": 200,
+          "ms": 84,
+          "headers": {
+            "content-type": "application/json",
+            "server": "WAFPRO"
+          },
+          "bytes": 23345,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":200,\"data\":{\"has_next\":true,\"page\":1,\"total\":45070,\"data\":[{\"id\":110861,\"type\":\"PRTS\",\"upload_time\":\"2026-11-24T19:34:44\",\"uploader_id\":\"41234\",\"uploader\":\"h4231\",\"views\":16,\"hot_score\":0.0,\"available\":true,\"rating_level\":10,\"not_enough_rating\":true,\"rating_ratio\":1.0,\"rating_type\":0,\"comments_count\":0,\"content\":\"{\\\"version\\\":3,\\\"minimum_required\\\":\\\"v6.0.0\\\",\\\"doc\\\":{\\\"title\\\":\\\"雪山"
+        },
+        {
+          "url": "https://prts.maa.plus/copilot/list?stage=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 8,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/api/copilot/search?stage=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 8,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/api/copilot/list?stage=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 8,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/api/v1/copilot/search?stage=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 8,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/search?type=copilot&keyword=1-7",
+          "ok": true,
+          "status": 401,
+          "ms": 9,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/copilot/get/1",
+          "ok": true,
+          "status": 200,
+          "ms": 9,
+          "headers": {
+            "content-length": "47",
+            "content-type": "application/json",
+            "server": "WAFPRO"
+          },
+          "bytes": 47,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":404,\"message\":\"作业不存在\"}"
+        },
+        {
+          "url": "https://prts.maa.plus/robots.txt",
+          "ok": true,
+          "status": 401,
+          "ms": 7,
+          "headers": {
+            "content-length": "87",
+            "content-type": "application/json;charset=UTF-8",
+            "server": "WAFPRO"
+          },
+          "bytes": 87,
+          "json_parseable": true,
+          "body_preview": "{\"status_code\":401,\"message\":\"Full authentication is required to access this resource\"}"
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
-export interface FightRequest { stage: string; times: number; medicine: number }
+export interface FightRequest { stage: string; times: number; medicine: number; clientType?: string }
 
 export function inspectProfile(dir: string | null, name: string) {
   const result = (path: string | null, error: string | null) => ({ name, path, error })
@@ -25,5 +25,12 @@ export function fightArgv(input: FightRequest, address: string, profile: string)
   for (const [value, min] of [[input.times, 1], [input.medicine, 0]] as const)
     if (!Number.isSafeInteger(value) || value < min || value > 2147483647) throw new Error('無效的次數或理智藥數量')
   if (!address || /^-|[\s\0]/.test(address)) throw new Error('無效的 ADB 序號')
-  return ['fight', input.stage, '--times', String(input.times), '--medicine', String(input.medicine), '--stone', '0', '-a', address, '-p', profile]
+  const argv = ['fight', input.stage, '--times', String(input.times), '--medicine', String(input.medicine), '--stone', '0']
+  // 客戶端類型不給就維持上游行為（不亂猜）；給了才帶 --client-type。
+  if (input.clientType) {
+    if (!/^[A-Za-z]+$/.test(input.clientType)) throw new Error('無效的 CLIENT_TYPE')
+    argv.push('--client-type', input.clientType)
+  }
+  argv.push('-a', address, '-p', profile)
+  return argv
 }
