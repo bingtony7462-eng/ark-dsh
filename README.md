@@ -160,6 +160,14 @@ maa version            # 確認 MaaCore 已就緒
 
 官方安裝說明：[maa-cli 安裝與編譯](https://docs.maa.plus/en-us/manual/cli/install.html)。
 
+### 台服／日服／國際服：`--client-type` 一定要帶（2026-11-26 實測）
+
+- `maa fight` 與 `maa copilot` 都有 `--client-type <Official|Bilibili|Txwy|YoStarEN|YoStarJP|YoStarKR>`。**不帶的話 MaaCore 只載入基礎資源、不載 `global/<client>/resource`，等於用國服模板去認你的台服畫面。**
+  實測症狀：`asst.log` 從頭到尾沒有 `load resource\global\txwy\...`，卡在 `Fight@GoLastBattle`——OCR 明明讀到繁中「前往上一次作戰」（score 0.997），但比對用的字串是簡中「前往上一次作战」，於是 5 次重試後 `Fight Error`，理智一滴都沒花。補上 `--client-type Txwy` 後 1-7 兩分鐘正常打完。
+- 本插件的 `maa_fight` / `maa_copilot` 會依 `ark-core` 的 `server` 自動帶（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN，可用 `ark-maa` config 的 `clientType` 覆寫）；`server` 推不出來時**明確報錯、不會硬跑**。手動跑 maa-cli 時請自己補這個旗標。
+- profile 的 `[connection] config=` 是 **adb 連線設定名**（省略時預設 `General`），不是客戶端類型。填成 `txwy` 會讓 maa-cli 印一行 `ConfigNotFound`（連線其實照樣成功），很容易誤導排查方向。
+- 另外 MAA 只認 1280×720 / 1920×1080；MuMu 15 預設 1600×900 會讓它在 7 秒內失敗，要先 `mumu-cli setting -v 0 -k resolution_mode -val tablet.1`（**不要**用 `custom`，實測會變 0×0 黑畫面）。
+
 ---
 
 ## P0 實機驗收
