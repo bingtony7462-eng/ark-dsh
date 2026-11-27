@@ -5,6 +5,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { boot } from './helpers.ts'
 import { PENGUIN_OVERRIDES, type FetchLike, type FetchLikeResponse } from '../src/ark-box/penguin.ts'
 
@@ -117,16 +119,21 @@ test('ark_next_stage：沒 material 且都沒填 sanity_cost → 明確說無法
   }
 })
 
-test('ark_next_stage：material → 走 box_find_substitute（CN 參考），只留已記錄+cleared+autodeploy，按效率排序', async () => {
+test('ark_next_stage：material → 直接 import box 核心（不走巢狀工具呼叫），只留已記錄+cleared+autodeploy，按效率排序', async () => {
   PENGUIN_OVERRIDES.fetch = penguinFetcher()
   const b = await boot({ runtime: 'unset', guard: {} })
   try {
+    // 監看工具層：planner 不得再呼叫 box_find_substitute 這個工具
+    const toolCalls: string[] = []
+    const realExecute = b.ctx.tools!.execute.bind(b.ctx.tools)
+    ;(b.ctx.tools as any).execute = async (req: { name: string }) => { toolCalls.push(req.name); return realExecute(req as never) }
     await b.call('ark_record_stage', { stage: 'main_05-09', cleared: true, autodeploy: true, sanity_cost: 18 })
     await b.call('ark_record_stage', { stage: 'act46side_s01', cleared: true, autodeploy: true, sanity_cost: 21 })
     await b.call('ark_record_stage', { stage: '1-7', cleared: true, autodeploy: false, sanity_cost: 6 })
     const v = (await b.call('ark_next_stage', { material: '固源岩' })).value as any
     assert.equal(v.ok, true, JSON.stringify(v))
     assert.equal(v.basis, 'material_efficiency_cn_reference')
+    assert.ok(!toolCalls.includes('box_find_substitute'), `planner 不得巢狀呼叫工具：${toolCalls.join(',')}`)
     // 1-7 效率最高但 autodeploy=false → 被排除
     assert.deepEqual(v.suggestions.map((s: any) => s.stage), ['main_05-09', 'act46side_s01'])
     assert.ok(v.suggestions[0].per_sanity_yield > v.suggestions[1].per_sanity_yield)
@@ -170,6 +177,17 @@ test('ark_next_stage：material 候選與已記錄交集為空 → 明確說明�
     delete PENGUIN_OVERRIDES.fetch
     await b.dispose()
   }
+})
+
+test('ark_planner：原始碼不得再出現巢狀 ctx.tools.execute（白名單式掃描）', () => {
+  const file = join(import.meta.dirname, '..', 'src', 'ark-planner', 'index.ts')
+  const src = readFileSync(file, 'utf8')
+  // 只允許自身的 registerArkTool 註冊（那是 tool-helpers 的事）；planner 本體不得呼叫工具層
+  assert.ok(!/ctx\.tools\.execute\s*\(/.test(src), 'planner 不得使用 ctx.tools.execute')
+  assert.ok(!/\btools\.execute\s*\(/.test(src), 'planner 不得使用 tools.execute')
+  // 必須直接 import box 的核心實作
+  assert.match(src, /from '\.\.\/ark-box\/substitute\.ts'/)
+  assert.match(src, /findSubstitute\(/)
 })
 
 test('ark_planner：tier 契約（configure/query）、參數校驗、未武裝可呼叫', async () => {

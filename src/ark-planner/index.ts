@@ -10,6 +10,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { asJson, jsonRender, openObject, registerArkTool } from '../shared/tool-helpers.ts'
+import { findSubstitute } from '../ark-box/substitute.ts'
 import type {} from '../ark-core/index.ts'
 
 export const STAGES_KV = 'ark.planner.stages'
@@ -177,18 +178,10 @@ export function apply(ctx: Context) {
 
       if (material) {
         // 透過既有工具拿候選（同一套 guard 門禁與輸出格式；no extra network beyond box tool）
-        const box = await ctx.tools.execute({
-          callId: `planner-${Date.now()}` as never,
-          name: 'box_find_substitute',
-          arguments: { item: material, limit: Math.min(50, limit * 4) },
-          signal: exec.signal,
-        })
-        const value = (box as { value?: Record<string, unknown> }).value ?? {}
-        if ((box as { isError?: boolean }).isError || value.ok !== true) {
-          const reason = (box as { isError?: boolean }).isError
-            ? ((box as { error?: { message?: string } }).error?.message ?? 'box_find_substitute 失敗')
-            : String(value.reason ?? 'box_find_substitute 沒有回傳可用結果')
-          return asJson({ ...base, ok: false, todo: true, reason: `材料效率查詢失敗：${reason}`, basis: 'material_lookup_failed' })
+        // 直接 import box 的核心函式（和 box_find_substitute 同一支實作）；不用巢狀工具呼叫。
+        const value = await findSubstitute(ctx.ark.config.dataDir, { item: material, limit: Math.min(50, limit * 4) })
+        if (value.ok !== true) {
+          return asJson({ ...base, ok: false, todo: true, reason: `材料效率查詢失敗：${value.reason ?? 'box_find_substitute 沒有回傳可用結果'}`, basis: 'material_lookup_failed' })
         }
         const byStage = new Map(records.map(r => [r.stage, r]))
         const candidates = (Array.isArray(value.results) ? value.results as Record<string, unknown>[] : [])

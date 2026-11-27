@@ -11,11 +11,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { readFileSync } from 'node:fs'
 import { asJson, jsonRender, registerArkTool } from '../shared/tool-helpers.ts'
 import { BOX_HOW_TO_IMPORT, normalizeRoster, searchOperators, type BoxRoster } from './roster.ts'
-import {
-  DEFAULT_MIN_SAMPLES, PENGUIN_CACHE_TTL_MS, PENGUIN_URLS, TW_PROXY_NOTE,
-  cachePath, computeFarmEfficiency, fetchPenguinJson, penguinCacheDir, readPenguinCacheEntry, resolveItem, writePenguinCache,
-  type PenguinItem, type PenguinMatrixRow, type PenguinStage,
-} from './penguin.ts'
+import { findSubstitute } from './substitute.ts'
 import type {} from '../ark-core/index.ts'
 
 const ROSTER_KEY = 'ark.box.roster'
@@ -221,72 +217,15 @@ export function apply(ctx: Context) {
     },
     output: { schema: farmOutputSchema, render: jsonRender },
     async execute(args) {
-      const dataSource = { server: 'CN', proxy_for: 'TW', urls: { ...PENGUIN_URLS }, fetched_at: null as string | null }
-      const base = { data_source: dataSource, note: TW_PROXY_NOTE }
-      const query = args.item?.trim()
-      if (!query) return reply({ ok: false, todo: false, reason: '請給 item（材料名稱或 itemId）', ...base })
-
-      const dir = penguinCacheDir(ctx.ark.config.dataDir)
-      const refresh = args.refresh === true
-      const ttl = Math.max(0, Math.min(7 * 24 * 3600 * 1000, Math.trunc(args.cache_ttl_ms ?? PENGUIN_CACHE_TTL_MS)))
-      let hits = 0
-      let misses = 0
-
-      const load = async <T>(key: 'items' | 'stages' | 'matrix', url: string): Promise<{ ok: true; data: T } | { ok: false; reason: string }> => {
-        const file = cachePath(dir, key)
-        if (!refresh) {
-          const cached = readPenguinCacheEntry<T>(file, ttl)
-          if (cached) { hits += 1; if (!dataSource.fetched_at || cached.fetched_at > dataSource.fetched_at) dataSource.fetched_at = cached.fetched_at; return { ok: true, data: cached.data } }
-        }
-        misses += 1
-        const fetched = await fetchPenguinJson<T>(url)
-        if (!fetched.ok) return { ok: false, reason: fetched.reason }
-        try { writePenguinCache(file, url, fetched.data) } catch { /* 快取寫入失敗不影響本次結果 */ }
-        if (!dataSource.fetched_at || fetched.fetched_at > dataSource.fetched_at) dataSource.fetched_at = fetched.fetched_at
-        return { ok: true, data: fetched.data }
-      }
-
-      const items = await load<PenguinItem[]>('items', PENGUIN_URLS.items)
-      if (!items.ok) return reply({ ok: false, todo: true, reason: items.reason, ...base, cache: { dir, ttl_ms: ttl, refresh, hits, misses } })
-      const stages = await load<PenguinStage[]>('stages', PENGUIN_URLS.stages)
-      if (!stages.ok) return reply({ ok: false, todo: true, reason: stages.reason, ...base, cache: { dir, ttl_ms: ttl, refresh, hits, misses } })
-      const matrix = await load<{ matrix?: PenguinMatrixRow[] }>('matrix', PENGUIN_URLS.matrix)
-      if (!matrix.ok) return reply({ ok: false, todo: true, reason: matrix.reason, ...base, cache: { dir, ttl_ms: ttl, refresh, hits, misses } })
-
-      const resolved = resolveItem(items.data, query)
-      if ('error' in resolved) return reply({ ok: false, todo: false, reason: resolved.error, ...base, cache: { dir, ttl_ms: ttl, refresh, hits, misses } })
-      if ('candidates' in resolved) {
-        return reply({
-          ok: false,
-          todo: false,
-          reason: `「${query}」對到多個材料，請用 itemId 指定`,
-          candidates: resolved.candidates.map(c => ({ itemId: c.itemId, name: c.name, name_i18n: c.name_i18n ?? null })),
-          ...base,
-          cache: { dir, ttl_ms: ttl, refresh, hits, misses },
-        })
-      }
-
-      const plan = computeFarmEfficiency({
-        matrix: Array.isArray(matrix.data.matrix) ? matrix.data.matrix : [],
-        stages: stages.data,
-        itemId: resolved.item.itemId,
-        minSamples: args.min_samples,
+      // 薄殼：核心在 substitute.ts（planner 直接 import 同一支，不走巢狀工具呼叫）。
+      return reply(await findSubstitute(ctx.ark.config.dataDir, {
+        item: String(args.item ?? ''),
         quantity: args.quantity,
+        min_samples: args.min_samples,
         limit: args.limit,
-      })
-      return reply({
-        ok: true,
-        todo: false,
-        reason: null,
-        item: { itemId: resolved.item.itemId, name: resolved.item.name, name_i18n: resolved.item.name_i18n ?? null },
-        quantity: args.quantity ?? null,
-        min_samples: args.min_samples ?? DEFAULT_MIN_SAMPLES,
-        results: plan.results,
-        low_confidence: plan.low_confidence,
-        excluded: plan.excluded,
-        ...base,
-        cache: { dir, ttl_ms: ttl, refresh, hits, misses },
-      })
+        refresh: args.refresh === true,
+        cache_ttl_ms: args.cache_ttl_ms,
+      }))
     },
   })))
 }

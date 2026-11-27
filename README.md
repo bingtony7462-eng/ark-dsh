@@ -110,7 +110,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
   `ark.planner.stages`（只寫本機、不新增依賴）；更新時沒給的欄位保留舊值，`recorded_at` 每次更新。
 - `ark_list_stages`（query）：列出記錄，可按 `cleared` / `autodeploy` 過濾。
 - `ark_next_stage`（query）：**沒有任何記錄時回 `{ok:false, todo:true}`，明確要求先用 `ark_record_stage`，不編造建議。**
-  - 有 `material`：呼叫既有 `box_find_substitute`（企鵝物流 CN 統計、輸出已標 CN 參考），只保留「已記錄且 cleared+autodeploy」的關卡，按每理智產出排序。
+  - 有 `material`：**直接 import `box` 的核心函式 `findSubstitute()`**（和 `box_find_substitute` 同一支實作；不再巢狀呼叫工具，避免真實 dsh 的 `Tool batch execution failed`），只保留「已記錄且 cleared+autodeploy」的關卡，按每理智產出排序。
   - 沒 `material`：回已記錄關卡中 `sanity_cost` 最低的前 N 筆（沒有填 sanity_cost 就明說無法排序）。
   - 每條建議都帶 `why`；可選 `sanity` 只附加「可刷幾次」，不會用來過濾。
 
@@ -280,11 +280,15 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3，Windows / Node 24 實測）
 
-`npm test`：141 項 — 141 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：142 項 — 142 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
-- `test/p3-planner.test.ts`（8 項）：record 新增/更新（保留未給欄位、recorded_at）、list 過濾、next_stage 無資料回 todo、無 material 按 sanity_cost 排序＋why、material 走 box_find_substitute（CN 參考）只留 cleared+autodeploy、材料查詢失敗回 todo、交集為空誠實說明、tier/參數校驗。\n\n- `test/p3-guide-bili.test.ts`（8 項）：desc 抽碼、置頂評論抽碼、去重、412 風控、-352/12002 風控、非 bilibili 主機零請求、中文標點、無碼 hint、工具層未武裝可用且 tier=query。**測試全程注入 fetcher，不打真網路。**\n\n- `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
+- `test/p3-planner.test.ts`（9 項）：record 新增/更新（保留未給欄位、recorded_at）、list 過濾、next_stage 無資料回 todo、無 material 按 sanity_cost 排序＋why、material 直接 import `box` 的 `findSubstitute()`（CN 參考、不走巢狀工具呼叫）只留 cleared+autodeploy、材料查詢失敗回 todo、交集為空誠實說明、原始碼不得出現 `ctx.tools.execute` 的掃描、tier/參數校驗。
+
+- `test/p3-guide-bili.test.ts`（8 項）：desc 抽碼、置頂評論抽碼、去重、412 風控、-352/12002 風控、非 bilibili 主機零請求、中文標點、無碼 hint、工具層未武裝可用且 tier=query。**測試全程注入 fetcher，不打真網路。**
+
+- `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
 - `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 
