@@ -33,10 +33,10 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
 | ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
-| ark-planner | P2 | 佔位（Phase C 未做） |
+| ark-planner | P2 Phase C | `ark_record_stage`（configure：關卡狀態寫入 store）、`ark_list_stages`（query）、`ark_next_stage`（query：透明可解釋的下一關建議；無資料回 todo） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊十九個工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`。
+對外註冊二十二個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`。
 `query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
 武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。
 
@@ -103,6 +103,16 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 - 只允許 `api.bilibili.com`：從輸入解析 BV/av 後自己組 URL，其他主機／scheme 直接拒絕、零請求；
   不帶 cookie、不跟隨轉址、逾時 8 秒。
 - 輸出：`{ok, video:{bvid,aid,title,owner,pubdate}, codes:[{code,source,author}], fetches, risk_control?, hint}`。
+
+### ark-planner Phase C（關卡狀態與下一關建議）
+
+- `ark_record_stage`（configure）：`{stage, cleared?, autodeploy?, sanity_cost?, note?}`，寫入 ark-core store 的 kv
+  `ark.planner.stages`（只寫本機、不新增依賴）；更新時沒給的欄位保留舊值，`recorded_at` 每次更新。
+- `ark_list_stages`（query）：列出記錄，可按 `cleared` / `autodeploy` 過濾。
+- `ark_next_stage`（query）：**沒有任何記錄時回 `{ok:false, todo:true}`，明確要求先用 `ark_record_stage`，不編造建議。**
+  - 有 `material`：呼叫既有 `box_find_substitute`（企鵝物流 CN 統計、輸出已標 CN 參考），只保留「已記錄且 cleared+autodeploy」的關卡，按每理智產出排序。
+  - 沒 `material`：回已記錄關卡中 `sanity_cost` 最低的前 N 筆（沒有填 sanity_cost 就明說無法排序）。
+  - 每條建議都帶 `why`；可選 `sanity` 只附加「可刷幾次」，不會用來過濾。
 
 ### P3 執行類工具（`maa_fight`／`maa_copilot`／`maa_startup`／`device_tap`／`device_swipe`）
 
@@ -270,11 +280,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3，Windows / Node 24 實測）
 
-`npm test`：128 項 — 128 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：141 項 — 141 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
-- `test/p3-guide-bili.test.ts`（8 項）：desc 抽碼、置頂評論抽碼、去重、412 風控、-352/12002 風控、非 bilibili 主機零請求、中文標點、無碼 hint、工具層未武裝可用且 tier=query。**測試全程注入 fetcher，不打真網路。**\n\n- `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
+- `test/p3-planner.test.ts`（8 項）：record 新增/更新（保留未給欄位、recorded_at）、list 過濾、next_stage 無資料回 todo、無 material 按 sanity_cost 排序＋why、material 走 box_find_substitute（CN 參考）只留 cleared+autodeploy、材料查詢失敗回 todo、交集為空誠實說明、tier/參數校驗。\n\n- `test/p3-guide-bili.test.ts`（8 項）：desc 抽碼、置頂評論抽碼、去重、412 風控、-352/12002 風控、非 bilibili 主機零請求、中文標點、無碼 hint、工具層未武裝可用且 tier=query。**測試全程注入 fetcher，不打真網路。**\n\n- `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
 - `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 

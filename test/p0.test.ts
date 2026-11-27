@@ -125,7 +125,7 @@ test('找不到 maa 時回報 found=false', async () => {
 test('工具面：查詢/設定/執行/批准四類都在，且沒有任何 arm/授權類工具', async () => {
   const b = await boot({ runtime: 'unset', guard: {} })
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
-  assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'device_swipe', 'device_tap', 'guide_fetch_bili', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_copilot', 'maa_fight', 'maa_probe', 'maa_startup'])
+  assert.deepEqual(names, ['ark_configure', 'ark_list_stages', 'ark_next_stage', 'ark_record_stage', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'device_swipe', 'device_tap', 'guide_fetch_bili', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_copilot', 'maa_fight', 'maa_probe', 'maa_startup'])
   const tiers = new Set([...b.ctx.ark.toolDeclarations.values()].map(d => d.tier))
   assert.deepEqual([...tiers].sort(), ['action', 'approval', 'configure', 'query'])
   assert.deepEqual(names.filter(n => /guard|arm|unarm|enable|disable|approv|grant/i.test(n)), [], '不得有武裝／授權類工具')
