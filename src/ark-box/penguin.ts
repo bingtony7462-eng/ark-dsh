@@ -34,8 +34,26 @@ export interface PenguinItem {
   itemId: string
   name: string
   name_i18n?: Record<string, string>
-  alias?: string[]
+  /**
+   * 企鵝物流的 alias 實際形狀是按語言分組的物件（例：`{ zh: ["狗粮", …], ja: [...] }`），
+   * 但也可能遇到舊的字串陣列或單一字串，所以保留 unknown 並用 aliasTexts() 正規化。
+   */
+  alias?: unknown
   existence?: unknown
+}
+
+/** 把 alias 的各種可能形狀（string[] / string / {lang: string[]} / null / {}）正規化成字串清單。 */
+export function aliasTexts(item: PenguinItem): string[] {
+  const out: string[] = []
+  const push = (v: unknown): void => {
+    if (typeof v === 'string') { if (v) out.push(v); return }
+    if (Array.isArray(v)) { for (const x of v) if (typeof x === 'string' && x) out.push(x); return }
+    if (v && typeof v === 'object') {
+      for (const x of Object.values(v as Record<string, unknown>)) push(x)
+    }
+  }
+  push(item.alias)
+  return out
 }
 
 export interface PenguinStage {
@@ -137,7 +155,7 @@ export function resolveItem(items: readonly PenguinItem[], query: string): { ite
   if (byName) return { item: byName }
   const lower = q.toLowerCase()
   const matches = items.filter(i => {
-    const texts = [i.name, ...Object.values(i.name_i18n ?? {}), ...(i.alias ?? [])]
+    const texts = [i.name, ...Object.values(i.name_i18n ?? {}), ...aliasTexts(i)]
     return texts.some(t => typeof t === 'string' && t.toLowerCase().includes(lower))
   })
   if (matches.length === 1) return { item: matches[0]! }

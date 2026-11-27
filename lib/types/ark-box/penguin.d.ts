@@ -24,9 +24,15 @@ export interface PenguinItem {
     itemId: string;
     name: string;
     name_i18n?: Record<string, string>;
-    alias?: string[];
+    /**
+     * 企鵝物流的 alias 實際形狀是按語言分組的物件（例：`{ zh: ["狗粮", …], ja: [...] }`），
+     * 但也可能遇到舊的字串陣列或單一字串，所以保留 unknown 並用 aliasTexts() 正規化。
+     */
+    alias?: unknown;
     existence?: unknown;
 }
+/** 把 alias 的各種可能形狀（string[] / string / {lang: string[]} / null / {}）正規化成字串清單。 */
+export declare function aliasTexts(item: PenguinItem): string[];
 export interface PenguinStage {
     stageId: string;
     zoneId?: string;

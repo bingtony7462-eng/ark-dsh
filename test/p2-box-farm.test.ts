@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { boot } from './helpers.ts'
 import {
-  PENGUIN_OVERRIDES, TW_PROXY_NOTE, computeFarmEfficiency, resolveItem,
+  PENGUIN_OVERRIDES, TW_PROXY_NOTE, aliasTexts, computeFarmEfficiency, resolveItem,
   type FetchLike, type FetchLikeResponse, type PenguinItem, type PenguinMatrixRow, type PenguinStage,
 } from '../src/ark-box/penguin.ts'
 
@@ -206,6 +206,60 @@ test('工具：參數型別錯誤被 schema 擋下', async () => {
     assert.equal(noItem.isError, false)
     assert.match((noItem.value as any).reason, /請給 item/)
   } finally {
+    await b.dispose()
+  }
+})
+
+test('材料解析：alias 真實形狀（語言物件）不會炸，中文別名可命中', () => {
+  // 照 %APPDATA%\\ark-dsh\\box\\penguin\\items.json 的實際形狀（alias 是 {lang: string[]}）
+  const real: PenguinItem[] = [{
+    itemId: '2001',
+    name: '基础作战记录',
+    name_i18n: { zh: '基础作战记录', en: 'Drill Battle Record', ja: '入門作戦記録' },
+    alias: { ja: ['入門作戦記録', 'にゅうもんさくせんきろく'], zh: ['基础作战记录', '狗粮', '录像带', '经验卡'] },
+  }]
+  const aliasText = aliasTexts(real[0]!)
+  assert.ok(aliasText.includes('狗粮') && aliasText.includes('入門作戦記録'))
+  assert.ok(aliasText.length >= 4)
+  assert.equal((resolveItem(real, '狗粮') as any).item.itemId, '2001')
+  assert.equal((resolveItem(real, '录像带') as any).item.itemId, '2001')
+  const miss = resolveItem(real, '不存在的材料xyz') as any
+  assert.ok(miss.error)
+  assert.match(miss.error, /找不到材料/)
+})
+
+test('材料解析：alias 是字串陣列／字串／null／undefined／{} 都不炸', () => {
+  const mk = (alias: unknown): PenguinItem[] => [{ itemId: '1', name: '測試材料', alias }]
+  for (const alias of [['a', 'b'], 'single', null, undefined, {}, { zh: ['狗粮'] }]) {
+    assert.doesNotThrow(() => resolveItem(mk(alias), '沒有這個東西'))
+    assert.match((resolveItem(mk(alias), '沒有這個東西') as any).error, /找不到材料/)
+  }
+  assert.deepEqual(aliasTexts(mk('single')[0]!), ['single'])
+  assert.deepEqual(aliasTexts(mk(null)[0]!), [])
+  assert.deepEqual(aliasTexts(mk({ zh: ['狗粮'] })[0]!), ['狗粮'])
+})
+
+test('box_find_substitute：真實 items 形狀（語言物件 alias）能命中；找不到回正常錯誤不拋例外', async () => {
+  const items = [{ itemId: '2001', name: '基础作战记录', name_i18n: { zh: '基础作战记录' }, alias: { zh: ['基础作战记录', '狗粮', '录像带'] } }]
+  const stages = [{ stageId: '1-7', code: '1-7', apCost: 6 }]
+  const matrix = { matrix: [{ stageId: '1-7', itemId: '2001', times: 1000, quantity: 500, stdDev: 0.1 }] }
+  const fetcher: FetchLike = async (url) => {
+    if (url.includes('/items')) return resp(200, items)
+    if (url.includes('/stages')) return resp(200, stages)
+    return resp(200, matrix)
+  }
+  PENGUIN_OVERRIDES.fetch = fetcher
+  const b = await boot({ runtime: 'unset', guard: {} })
+  try {
+    const hit = (await b.call('box_find_substitute', { item: '狗粮' })).value as any
+    assert.equal(hit.ok, true, JSON.stringify(hit))
+    assert.equal(hit.item.itemId, '2001')
+    const miss = (await b.call('box_find_substitute', { item: '不存在的材料xyz' })).value as any
+    assert.equal(miss.ok, false)
+    assert.equal(miss.todo, false)
+    assert.match(miss.reason, /找不到材料「不存在的材料xyz」/)
+  } finally {
+    delete PENGUIN_OVERRIDES.fetch
     await b.dispose()
   }
 })

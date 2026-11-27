@@ -280,7 +280,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3，Windows / Node 24 實測）
 
-`npm test`：142 項 — 142 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：145 項 — 145 pass、0 fail、0 skip（`npm run typecheck` 綠）。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
@@ -290,7 +290,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 - `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
-- `test/p2-box-farm.test.ts`（8 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
+- `test/p2-box-farm.test.ts`（11 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 
 - `test/p2-remote-guide.test.ts`（9 項）：遠端分頁掃描＋客戶端 stage 過濾、請求只帶 page/limit、逾時／4xx／壞 JSON 三種失敗都回 todo、無命中回空並說明掃描量、快取命中不重抓、cache=false 不寫檔不堆檔、失敗不寫快取、tier=query 與 schema 校驗。**測試全程注入 fetcher，不打真網路。**
 
