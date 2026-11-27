@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { boot, makeTempDir } from './helpers.ts'
-import { MAA_EXEC_OVERRIDES, buildCopilotArgs, buildFightArgs, type CommandRunner } from '../src/ark-maa/execute.ts'
+import { MAA_EXEC_OVERRIDES, buildFightArgs, type CommandRunner } from '../src/ark-maa/execute.ts'
+import { sha256Hex } from '../src/ark-maa/copilot.ts'
 import { fightArgv } from '../src/ark-maa/fight.ts'
 import { deriveRoutes } from '../src/ark-maa/probe.ts'
 import { DEVICE_INPUT_OVERRIDES, buildSwipeArgs, buildTapArgs, inputBackendError } from '../src/ark-device/input.ts'
@@ -207,27 +208,38 @@ test('P3 runtime：win32 明確拒絕（不硬跑），runner 不跑', async () 
   }
 })
 
-test('P3 maa_copilot：JSON 落地成檔；--formation 是布林開關、-a/-p 帶上', async () => {
+test('P3 maa_copilot：改走 maa run + 任務檔（copilot 不吃 --client-type），任務檔頂層帶 client_type', async () => {
   const env = fightEnv()
   const maa = capture()
   MAA_EXEC_OVERRIDES.runner = maa.runner
   const b = await boot({ runtime: 'adb', profile: PROFILE, guard: ARMED })
   try {
-    const json = JSON.stringify({ stage_name: '1-7', actions: [{ type: 'SpeedUp' }] })
-    const r1 = await b.call('maa_copilot', { copilot: json, formation: true })
-    assert.equal(r1.isError, false)
+    const doc = { stage_name: '1-7', actions: [{ type: 'Deploy', name: '阿米婭', location: [1, 1], direction: 'Right' }] }
+    const r1 = await b.call('maa_copilot', { copilot: JSON.stringify(doc), formation: true, loop_times: 2 })
+    assert.equal(r1.isError, false, JSON.stringify(r1))
     const v1 = r1.value as any
-    assert.equal(v1.ok, true)
-    assert.equal(v1.argv[0], 'copilot')
-    assert.match(v1.argv[1], /copilot-[0-9a-f]+\.json$/)
-    assert.ok(existsSync(v1.argv[1]), 'JSON 應先寫成暫存檔')
-    assert.deepEqual(v1.argv.slice(2), ['--formation', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
-
-    const r2 = await b.call('maa_copilot', { copilot: '12345' })
-    const v2 = r2.value as any
-    assert.equal(v2.ok, true)
-    assert.deepEqual(v2.argv, ['copilot', 'prts://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
-    assert.equal(maa.calls.length, 2)
+    assert.equal(v1.ok, true, JSON.stringify(v1))
+    // 真實語法：maa run <任務檔不含副檔名> -a <serial> -p <profile>
+    assert.equal(v1.argv[0], 'run')
+    assert.match(v1.argv[1], /maa-tasks[\\/]copilot-[0-9a-f]{16}-Txwy$/, `任務檔路徑不帶副檔名：${v1.argv[1]}`)
+    assert.deepEqual(v1.argv.slice(2), ['-a', SERIAL, '-p', PROFILE])
+    assert.equal(v1.client_type, 'Txwy')
+    assert.equal(v1.stage_name, '1-7')
+    // 任務檔內容：頂層 client_type（MaaCore 靠這個載 global/txwy），且只引用釘住的副本
+    const task = JSON.parse(readFileSync(`${v1.argv[1]}.json`, 'utf8'))
+    assert.equal(task.client_type, 'Txwy')
+    assert.equal(task.startup, false)
+    assert.equal(task.closedown, false)
+    assert.equal(task.tasks.length, 1)
+    assert.equal(task.tasks[0].type, 'Copilot')
+    assert.equal(task.tasks[0].params.filename, v1.pinned_path)
+    assert.equal(task.tasks[0].params.formation, true)
+    assert.equal(task.tasks[0].params.loop_times, 2)
+    assert.equal(task.tasks[0].params.use_sanity_potion, false, '自動模式不吃理智藥')
+    assert.ok(existsSync(v1.pinned_path), '作業要釘成本地副本')
+    assert.equal(v1.sha256, sha256Hex(readFileSync(v1.pinned_path)))
+    assert.equal(maa.calls.length, 1)
+    assert.deepEqual(maa.calls[0], v1.argv)
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
     env.restore()
@@ -303,14 +315,7 @@ test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺�
     assert.equal(noProfile.ok, false)
     assert.match((noProfile as any).error, /maa init -n tw-local/)
 
-    const copilot = buildCopilotArgs({ uri: '12345', address: SERIAL, profile: PROFILE })
-    assert.deepEqual((copilot as any).argv, ['copilot', 'prts://12345', '-a', SERIAL, '-p', PROFILE])
-    const copilotForm = buildCopilotArgs({ uri: 'D:\\x\\copilot.json', formation: true, address: SERIAL, profile: PROFILE })
-    assert.deepEqual((copilotForm as any).argv, ['copilot', 'D:\\x\\copilot.json', '--formation', '-a', SERIAL, '-p', PROFILE])
-    // 給了 clientType 才帶旗標（純函式層不自己猜客戶端）
-    const copilotTw = buildCopilotArgs({ uri: '12345', address: SERIAL, profile: PROFILE, clientType: 'Txwy' })
-    assert.deepEqual((copilotTw as any).argv, ['copilot', 'prts://12345', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
-    assert.equal(buildCopilotArgs({ uri: 'nope', address: SERIAL, profile: PROFILE }).ok, false)
+
 
     // 不再 fallback 到 maa run
     assert.equal(deriveRoutes({ run: 'custom' }).fight, 'unavailable')
@@ -344,9 +349,12 @@ test('P3 client-type：fight/copilot 一定要帶（不帶會被當國服認）�
       assert.ok(fv.argv.includes('--client-type'), 'fight argv 必須帶 --client-type')
       assert.equal(fv.argv[fv.argv.indexOf('--client-type') + 1], 'Txwy')
       assert.equal(fv.client_type, 'Txwy')
-      const cop = await tw.call('maa_copilot', { copilot: '12345' })
-      assert.equal((cop.value as any).client_type, 'Txwy')
-      assert.ok((cop.value as any).argv.includes('--client-type'))
+      const cop = await tw.call('maa_copilot', { copilot: JSON.stringify({ stage_name: '1-7', actions: [{ type: 'SpeedUp' }] }) })
+      const cv = cop.value as any
+      assert.equal(cv.client_type, 'Txwy')
+      // copilot 不吃 --client-type（帶了 maa-cli 會 unexpected argument）→ 走任務檔，client_type 寫在檔案裡
+      assert.ok(!cv.argv.includes('--client-type'), 'copilot argv 不該出現 --client-type')
+      assert.equal(JSON.parse(readFileSync(`${cv.argv[1]}.json`, 'utf8')).client_type, 'Txwy')
     } finally { await tw.dispose() }
 
     // 其他服也照推導走
@@ -373,51 +381,6 @@ test('P3 client-type：fight/copilot 一定要帶（不帶會被當國服認）�
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
     env.restore()
-  }
-})
-
-test('P3 copilot URI：純數字轉 prts://、prts:// 原樣、舊 maa:// 透傳並標 deprecated、其他 scheme 拒絕', () => {
-  const base = { address: SERIAL, profile: PROFILE }
-  assert.deepEqual((buildCopilotArgs({ uri: '31061', ...base }) as any).argv, ['copilot', 'prts://31061', '-a', SERIAL, '-p', PROFILE])
-  assert.equal((buildCopilotArgs({ uri: '31061', ...base }) as any).deprecated_format, undefined)
-
-  assert.deepEqual((buildCopilotArgs({ uri: 'prts://31061', ...base }) as any).argv, ['copilot', 'prts://31061', '-a', SERIAL, '-p', PROFILE])
-  assert.deepEqual((buildCopilotArgs({ uri: 'prts://s31061', ...base }) as any).argv, ['copilot', 'prts://s31061', '-a', SERIAL, '-p', PROFILE])
-  assert.equal((buildCopilotArgs({ uri: 'prts://s31061', ...base }) as any).deprecated_format, undefined)
-
-  const old = buildCopilotArgs({ uri: 'maa://31061', ...base }) as any
-  assert.deepEqual(old.argv, ['copilot', 'maa://31061', '-a', SERIAL, '-p', PROFILE])
-  assert.equal(old.deprecated_format, true)
-  const oldSet = buildCopilotArgs({ uri: 'maa://31061s', ...base }) as any
-  assert.equal(oldSet.deprecated_format, true)
-  assert.deepEqual(oldSet.argv, ['copilot', 'maa://31061s', '-a', SERIAL, '-p', PROFILE])
-
-  const https = buildCopilotArgs({ uri: 'https://evil.example.com/x', ...base })
-  assert.equal(https.ok, false)
-  assert.match((https as any).hint, /prts:\/\//)
-  assert.match((https as any).error, /不合法/)
-
-  const json = buildCopilotArgs({ uri: 'D:\\tmp\\copilot.json', ...base }) as any
-  assert.deepEqual(json.argv, ['copilot', 'D:\\tmp\\copilot.json', '-a', SERIAL, '-p', PROFILE])
-})
-
-test('P3 copilot：maa:// 舊格式在工具輸出會標 deprecated_format（仍照樣透傳）', async () => {
-  const env = fightEnv()
-  const maa = capture()
-  MAA_EXEC_OVERRIDES.runner = maa.runner
-  const b = await boot({ runtime: 'adb', server: 'tw', profile: PROFILE, guard: ARMED })
-  try {
-    const old = (await b.call('maa_copilot', { copilot: 'maa://31061' })).value as any
-    assert.equal(old.ok, true)
-    assert.equal(old.deprecated_format, true)
-    assert.deepEqual(old.argv, ['copilot', 'maa://31061', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
-    const fresh = (await b.call('maa_copilot', { copilot: 'prts://31061' })).value as any
-    assert.equal(fresh.deprecated_format, false)
-    assert.equal(fresh.argv[1], 'prts://31061')
-  } finally {
-    delete MAA_EXEC_OVERRIDES.runner
-    env.restore()
-    await b.dispose()
   }
 })
 

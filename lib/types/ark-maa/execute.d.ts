@@ -33,7 +33,6 @@ export interface FightPreflight {
 export type BuildResult = {
     ok: true;
     argv: string[];
-    deprecated_format?: boolean;
 } | {
     ok: false;
     error: string;
@@ -45,26 +44,6 @@ export type BuildResult = {
  * - 省略 stage：`fight --times N --medicine M --stone 0 -a <serial> -p <profile>`（不塞空字串，直接省略位置參數）
  */
 export declare function buildFightArgs(p: FightParams, preflight: FightPreflight): BuildResult;
-export interface CopilotParams {
-    /** 作業 id（數字／prts://id／maa://id（舊））、或本機 JSON 路徑。 */
-    uri: string;
-    formation?: boolean;
-    address: string;
-    profile: string;
-    /** 同 fight：不帶 MaaCore 會用國服資源，台服畫面認不出來。 */
-    clientType?: MaaClientType;
-}
-/**
- * 組 copilot argv：`copilot <uri> [--formation] [--client-type T] -a <serial> -p <profile>`。
- *
- * maa-cli 0.7.8 已把 `maa://` 標成 deprecated（訊息：use prts://<id> or prts://s<id>）：
- *   - 純數字 → `prts://<id>`
- *   - `prts://<id>`、`prts://s<id>`（作業集）→ 原樣
- *   - `maa://<id>`、`maa://<id>s`（舊格式）→ 透傳並標 `deprecated_format: true`
- *   - 本機 `.json` 路徑 → 原樣
- *   - 其他 scheme（例如 https://）→ 明確拒絕，不硬塞給 maa-cli
- */
-export declare function buildCopilotArgs(p: CopilotParams): BuildResult;
 /** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
 export declare const CLIENT_TYPES: readonly ["Official", "Bilibili", "Txwy", "YoStarEN", "YoStarJP", "YoStarKR"];
 export type MaaClientType = (typeof CLIENT_TYPES)[number];

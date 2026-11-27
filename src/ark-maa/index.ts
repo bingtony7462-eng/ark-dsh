@@ -5,14 +5,14 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
 import { runCommand } from '../shared/command.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes, executionPath } from './probe.ts'
 import { inspectProfile } from './fight.ts'
-import { buildCopilotArgs, buildFightArgs, buildStartupArgs, clientTypeForServer, runMaaCommand } from './execute.ts'
+import { buildFightArgs, buildStartupArgs, clientTypeForServer, runMaaCommand } from './execute.ts'
+import { prepareCopilotRun, verifyPinnedCopilot } from './copilot.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import type {} from '../ark-core/index.ts'
 import type {} from '../ark-device/index.ts'
@@ -241,51 +241,58 @@ export const toolsPlugin = {
 
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_copilot',
-      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。copilot 優先接受 prts://<id>／prts://s<id>（maa-cli 0.7.8 的新格式）；純數字 id 會自動轉 prts://<id>；舊 maa://<id> 仍透傳但標 deprecated_format；也接受 JSON 字串／本機 .json 路徑。formation 選填（布林開關）。語法：maa copilot <uri> [--formation] -a <serial> -p <profile>；執行前會檢查 profile 存在。',
+      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。注意：maa-cli 的 copilot 子命令不吃 --client-type（帶了會 unexpected argument），所以本工具改走 `maa run <任務檔>`，在任務檔頂層寫 client_type，台服才會載 txwy 資源。輸入接受 prts://<id>、純數字 id、舊 maa://<id>（標 deprecated_format）、JSON 字串、本機 .json 絕對路徑；作業會以 SHA-256 釘成本地副本再執行。只支援一般作業（type=Copilot），保全派駐／悖論模擬要用對應任務。',
       parameters: {
-        copilot: { type: 'string', description: '作業 id（例如 "12345" → prts://12345）、prts://<id>、prts://s<id>、舊 maa://<id>、或 JSON 字串／本機 .json 路徑；不支援其他 scheme' },
-        formation: { type: 'boolean', description: '是否使用編隊（formation，預設 false）' },
+        copilot: { type: 'string', description: '作業 id（"12345"）、prts://<id>、舊 maa://<id>、JSON 字串、或本機 .json 絕對路徑；作業集 prts://s<id> 暫不支援' },
+        formation: { type: 'boolean', description: '是否讓 MAA 自動編隊（formation，預設 false＝用你自己編好的隊）' },
+        loop_times: { type: 'number', description: '同一份作業重複幾次（1~99，預設 1）' },
       },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
         const runtime = ctx.ark.effectiveSettings().runtime
         const runtimeError = executionRuntimeError(runtime)
         if (runtimeError) return asJson({ ok: false, todo: true, reason: runtimeError, runtime })
-        let uri = String(args.copilot ?? '').trim()
-        if (!uri) return asJson({ ok: false, todo: false, reason: '請給 copilot（數字 id、prts://id、舊 maa://id、JSON 或本機 .json 路徑）' })
-        if (uri.startsWith('{')) {
-          let parsed: unknown
-          try { parsed = JSON.parse(uri) } catch (e) { return asJson({ ok: false, todo: false, reason: `copilot JSON 解析失敗：${(e as Error).message}` }) }
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return asJson({ ok: false, todo: false, reason: 'copilot JSON 必須是物件' })
-          const dir = join(ctx.ark.config.dataDir, 'maa')
-          try {
-            mkdirSync(dir, { recursive: true })
-            const file = join(dir, `copilot-${randomUUID().slice(0, 8)}.json`)
-            writeFileSync(file, JSON.stringify(parsed, null, 2) + '\n')
-            uri = file
-          } catch (e) {
-            return asJson({ ok: false, todo: false, reason: `寫入 copilot 暫存檔失敗：${(e as Error).message}` })
-          }
-        }
+        const input = String(args.copilot ?? '').trim()
+        if (!input) return asJson({ ok: false, todo: false, reason: '請給 copilot（數字 id、prts://id、舊 maa://id、JSON 或本機 .json 絕對路徑）' })
         const pf = await preflight(exec.signal, 'copilot')
         if (!pf.ok) return asJson({ ok: false, todo: true, reason: pf.reason, runtime, probe: { binary: pf.probe.binary, core_ready: pf.probe.core_ready, routes: pf.probe.routes } })
         const prof = inspectProfile(pf.probe.config_dir, ctx.arkMaa.config.profile)
         if (prof.error) return asJson({ ok: false, todo: false, reason: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` })
         const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
         if ('error' in ct) return asJson({ ok: false, todo: true, reason: ct.error, server: ctx.ark.effectiveSettings().server })
-        const built = buildCopilotArgs({ uri, formation: args.formation === true, address: pf.address, profile: prof.name, clientType: ct.client_type })
-        if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint })
-        const result = await runMaaCommand(ctx.arkMaa.config.binary, built.argv)
+        // maa copilot 不吃 --client-type → 一律走 maa run + 任務檔（頂層 client_type），見 copilot.ts
+        const plan = await prepareCopilotRun({
+          input,
+          dataDir: ctx.ark.config.dataDir,
+          clientType: ct.client_type,
+          address: pf.address,
+          profile: prof.name,
+          formation: args.formation === true,
+          loopTimes: Number(args.loop_times ?? 1),
+        })
+        if (plan.ok !== true) return asJson({ ok: false, todo: false, reason: plan.error, hint: plan.hint, address: pf.address, profile: prof.name, client_type: ct.client_type })
+        // 執行前再核對一次釘住的副本（避免規劃後被換掉）
+        try {
+          verifyPinnedCopilot(plan.pinned_path, plan.sha256)
+        } catch (e) {
+          return asJson({ ok: false, todo: false, reason: `作業副本核對失敗：${(e as Error).message}`, hint: '重新抓一次作業' })
+        }
+        const result = await runMaaCommand(ctx.arkMaa.config.binary, plan.argv)
         return asJson({
           ok: result.ok,
           todo: false,
           reason: result.ok ? null : (result.timedOut ? 'maa 執行逾時' : (result.error ?? 'maa 執行失敗')),
           runtime,
-          argv: built.argv,
+          argv: plan.argv,
           address: pf.address,
           profile: prof.name,
-          client_type: ct.client_type,
-          deprecated_format: (built as any).deprecated_format === true,
+          client_type: plan.client_type,
+          stage_name: plan.stage_name,
+          sha256: plan.sha256,
+          pinned_path: plan.pinned_path,
+          task_file: plan.task_file,
+          source: plan.source,
+          deprecated_format: plan.deprecated_format === true,
           exit_code: result.code,
           timed_out: result.timedOut,
           stdout_tail: tail(result.stdout),

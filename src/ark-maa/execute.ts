@@ -53,7 +53,7 @@ export interface FightPreflight {
   profileDir: string | null
 }
 
-export type BuildResult = { ok: true; argv: string[]; deprecated_format?: boolean } | { ok: false; error: string; hint: string }
+export type BuildResult = { ok: true; argv: string[] } | { ok: false; error: string; hint: string }
 
 function intIn(v: unknown, min: number, max: number, fallback: number): number {
   const n = Number(v)
@@ -98,54 +98,6 @@ export function buildFightArgs(p: FightParams, preflight: FightPreflight): Build
     const msg = (e as Error).message
     return { ok: false, error: msg, hint: '參數：{ stage: "1-7", times: 3, medicine: 0 }；省略 stage 則打目前/上次那關；碎石恆 0' }
   }
-}
-
-export interface CopilotParams {
-  /** 作業 id（數字／prts://id／maa://id（舊））、或本機 JSON 路徑。 */
-  uri: string
-  formation?: boolean
-  address: string
-  profile: string
-  /** 同 fight：不帶 MaaCore 會用國服資源，台服畫面認不出來。 */
-  clientType?: MaaClientType
-}
-
-/**
- * 組 copilot argv：`copilot <uri> [--formation] [--client-type T] -a <serial> -p <profile>`。
- *
- * maa-cli 0.7.8 已把 `maa://` 標成 deprecated（訊息：use prts://<id> or prts://s<id>）：
- *   - 純數字 → `prts://<id>`
- *   - `prts://<id>`、`prts://s<id>`（作業集）→ 原樣
- *   - `maa://<id>`、`maa://<id>s`（舊格式）→ 透傳並標 `deprecated_format: true`
- *   - 本機 `.json` 路徑 → 原樣
- *   - 其他 scheme（例如 https://）→ 明確拒絕，不硬塞給 maa-cli
- */
-export function buildCopilotArgs(p: CopilotParams): BuildResult {
-  const uri = String(p.uri ?? '').trim()
-  if (!uri) return { ok: false, error: 'copilot 需要 id 或 JSON／路徑', hint: '參數：{ copilot: "12345" } 或 { copilot: "<JSON 字串>" }' }
-  let normalized = uri
-  let deprecated: boolean | undefined
-  if (/\.json$/i.test(uri)) {
-    // 本機 JSON 路徑（工具層把 JSON 字串落地成檔案後走這裡）
-  } else if (/^\d+$/.test(uri)) {
-    normalized = `prts://${uri}`
-  } else if (/^prts:\/\/s?\d+$/.test(uri)) {
-    // 新格式：作業或作業集
-  } else if (/^maa:\/\/\d+s?$/.test(uri)) {
-    normalized = uri
-    deprecated = true
-  } else {
-    return {
-      ok: false,
-      error: `copilot 格式不合法：${uri}`,
-      hint: '接受數字 id（→ prts://<id>）、prts://<id>、prts://s<id>、舊格式 maa://<id>（會標 deprecated）、或本機 .json 路徑；不支援 http(s):// 等其他 scheme',
-    }
-  }
-  const argv = ['copilot', normalized]
-  if (p.formation) argv.push('--formation')
-  if (p.clientType && CLIENT_TYPES.includes(p.clientType)) argv.push('--client-type', p.clientType)
-  argv.push('-a', p.address, '-p', p.profile)
-  return { ok: true, argv, ...(deprecated ? { deprecated_format: true } : {}) }
 }
 
 /** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
