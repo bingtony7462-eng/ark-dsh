@@ -202,6 +202,9 @@ export const toolsPlugin = {
         times: { type: 'number', description: '跑幾次（1~50，預設 1）' },
         medicine: { type: 'number', description: '使用理智藥數量（受 guard.medicineDailyLimit 約束，預設 0）' },
         stone: { type: 'number', description: '源石數量；ark 紅線是 0，>0 一律被拒' },
+        series: { type: 'number', description: '選填：連戰次數（maa fight --series，-1~10；-1 關閉切換、0 自動最大、1~10 指定）' },
+        drops: { type: 'string', description: '選填：刷到指定掉落就停（maa fight -D），格式 "itemId=數量"，多筆用逗號分隔，例如 "30012=100,30011=50"' },
+        dry_run: { type: 'boolean', description: '選填：只解析 argv、不連遊戲（maa fight --dry-run）' },
       },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
@@ -217,7 +220,7 @@ export const toolsPlugin = {
         const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
         if ('error' in ct) return asJson({ ok: false, todo: true, reason: ct.error, server: ctx.ark.effectiveSettings().server })
         const built = buildFightArgs(
-          { stage: args.stage ?? '', times: args.times, medicine: args.medicine, stone: args.stone, clientType: ct.client_type },
+          { stage: args.stage ?? '', times: args.times, medicine: args.medicine, stone: args.stone, series: args.series as number | undefined, drops: args.drops as string | undefined, dryRun: args.dry_run === true, clientType: ct.client_type },
           { address: pf.address, profile: ctx.arkMaa.config.profile, profileDir: pf.probe.config_dir },
         )
         if (!built.ok) return asJson({ ok: false, todo: false, reason: built.error, hint: built.hint, address: pf.address, profile: ctx.arkMaa.config.profile })

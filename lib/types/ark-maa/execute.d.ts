@@ -18,12 +18,20 @@ export interface FightParams {
     times?: number;
     medicine?: number;
     stone?: number;
+    /** 連戰次數（maa fight --series，-1～10；-1 關閉切換、0 自動最大）。 */
+    series?: number;
+    /** 刷到指定掉落就停（maa fight -D，格式 `itemId=數量`，多筆用逗號分隔）。 */
+    drops?: string;
+    /** 只解析 argv、不連遊戲（maa fight --dry-run）。 */
+    dryRun?: boolean;
     /**
      * maa-cli 的 --client-type（Official/Txwy/…）。不帶的話 MaaCore 會用預設（國服）資源，
      * 台服畫面全部認不出來——2026-11-26 實測：不帶時卡在 Fight@GoLastBattle（簡繁 OCR 不符）。
      */
     clientType?: MaaClientType;
 }
+/** -D 的格式：itemId=數量（例 30012=100）。多筆用逗號分隔，逐筆驗證避免注入。 */
+export declare function normalizeDrops(drops: string | undefined): string[];
 /** 執行前的裝置／profile 資訊（由工具層先取得）。 */
 export interface FightPreflight {
     address: string;

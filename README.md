@@ -132,6 +132,12 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
     先 `maa_startup` 進大廳，再 `maa_fight`。
 - **profile 預檢**：執行前先 `inspectProfile` 檢查 `$MAA_CONFIG_DIR/profiles/<name>.{toml,json,yaml}`；
   找不到就回明確錯誤並提示 `maa init -n <name>`，不會跑起來才失敗。
+- **打關的進階參數**（`maa_fight`）：
+  - `series`：`--series` 連戰次數（-1~10；-1 關閉切換、0 自動最大、1~10 指定）
+  - `drops`：`-D` 刷到指定掉落就停，格式 `itemId=數量`，多筆用逗號分隔（例 `"30012=100,30011=50"`），逐筆驗證避免注入
+  - `dry_run`：`--dry-run` 只解析 argv、不連遊戲
+  - `maa_copilot` 也有 `dry_run`：可在**完全不碰遊戲**的前提下驗證「作業→釘住→任務檔→maa run」整條鏈
+    （實測 `maa run <任務檔> --dry-run` 仍會載入 `global/<client>`，所以連台服資源都能一起驗）
 - **測試不碰真程式**：`src/ark-maa/execute.ts` 與 `src/ark-device/input.ts` 都支援注入 runner，
   測試只 spawn 專案自己的 fake fixtures（fake-maa/fake-adb），絕不執行真的 `maa-cli` fight/startup 或 `adb shell input`。
 - 沒有做 `maa_closedown`（先不亂加）。

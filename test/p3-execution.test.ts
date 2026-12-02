@@ -273,7 +273,25 @@ test('P3 maa_fight：stage 可省略（打目前/上次那關），argv 直接�
 
     const given = await b.call('maa_fight', { stage: '1-7', times: 2 })
     assert.deepEqual((given.value as any).argv, ['fight', '1-7', '--times', '2', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
-    assert.equal(maa.calls.length, 2)
+
+    // --series / -D / --dry-run 插在 -a 之前，且順序穩定
+    const extras = await b.call('maa_fight', { stage: '1-7', times: 3, series: 0, drops: '30012=100, 30011=50', dry_run: true })
+    assert.deepEqual((extras.value as any).argv, [
+      'fight', '1-7', '--times', '3', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy',
+      '--series', '0', '-D', '30012=100', '-D', '30011=50', '--dry-run', '-a', SERIAL, '-p', PROFILE,
+    ])
+    // 省略 stage 也要帶得上
+    const extrasNoStage = await b.call('maa_fight', { times: 1, series: 2, dry_run: true })
+    assert.deepEqual((extrasNoStage.value as any).argv, [
+      'fight', '--times', '1', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy',
+      '--series', '2', '--dry-run', '-a', SERIAL, '-p', PROFILE,
+    ])
+    // 非法值要明確拒絕，不得組出 argv
+    for (const bad of [{ series: 11 }, { series: -2 }, { drops: '30012' }, { drops: '30012=abc' }, { drops: 'rm -rf=1' }]) {
+      const r = await b.call('maa_fight', { stage: '1-7', ...bad })
+      assert.equal((r.value as any).ok, false, JSON.stringify(bad))
+    }
+    assert.equal(maa.calls.length, 4, 'omitted + given + extras + extrasNoStage；非法值不得呼叫 runner')
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
     env.restore()

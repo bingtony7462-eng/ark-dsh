@@ -39,11 +39,38 @@ export interface FightParams {
   times?: number
   medicine?: number
   stone?: number
+  /** 連戰次數（maa fight --series，-1～10；-1 關閉切換、0 自動最大）。 */
+  series?: number
+  /** 刷到指定掉落就停（maa fight -D，格式 `itemId=數量`，多筆用逗號分隔）。 */
+  drops?: string
+  /** 只解析 argv、不連遊戲（maa fight --dry-run）。 */
+  dryRun?: boolean
   /**
    * maa-cli 的 --client-type（Official/Txwy/…）。不帶的話 MaaCore 會用預設（國服）資源，
    * 台服畫面全部認不出來——2026-11-26 實測：不帶時卡在 Fight@GoLastBattle（簡繁 OCR 不符）。
    */
   clientType?: MaaClientType
+}
+
+/** -D 的格式：itemId=數量（例 30012=100）。多筆用逗號分隔，逐筆驗證避免注入。 */
+export function normalizeDrops(drops: string | undefined): string[] {
+  const raw = String(drops ?? '').trim()
+  if (!raw) return []
+  const out: string[] = []
+  for (const part of raw.split(',')) {
+    const item = part.trim()
+    if (!item) continue
+    if (!/^\d{1,8}=\d{1,6}$/.test(item)) throw new Error(`--drops 格式錯誤：${item}（要 itemId=數量，例如 30012=100）`)
+    out.push(item)
+  }
+  return out
+}
+
+/** 把 --series / -D / --dry-run 插在 -a 之前（位置不重要，但保持 argv 好讀）。 */
+function insertFightExtras(argv: string[], extras: string[]): string[] {
+  if (!extras.length) return argv
+  const i = argv.indexOf('-a')
+  return i < 0 ? [...argv, ...extras] : [...argv.slice(0, i), ...extras, ...argv.slice(i)]
 }
 
 /** 執行前的裝置／profile 資訊（由工具層先取得）。 */
@@ -79,6 +106,19 @@ export function buildFightArgs(p: FightParams, preflight: FightPreflight): Build
   const times = intIn(p.times, 1, 50, 1)
   const medicine = intIn(p.medicine, 0, 99, 0)
   const clientType = p.clientType && CLIENT_TYPES.includes(p.clientType) ? p.clientType : null
+  let extras: string[]
+  try {
+    extras = []
+    if (p.series !== undefined && p.series !== null && String(p.series).trim() !== '') {
+      const s = Number(p.series)
+      if (!Number.isInteger(s) || s < -1 || s > 10) return { ok: false, error: 'series 必須是 -1~10 的整數', hint: '-1 關閉連戰切換、0 自動最大、1~10 指定次數' }
+      extras.push('--series', String(s))
+    }
+    for (const d of normalizeDrops(p.drops)) extras.push('-D', d)
+    if (p.dryRun === true) extras.push('--dry-run')
+  } catch (e) {
+    return { ok: false, error: (e as Error).message, hint: 'drops 形如 "30012=100" 或 "30012=100,30011=50"' }
+  }
   const stage = String(p.stage ?? '').trim()
   if (!stage) {
     // 省略 stage：直接組沒有位置參數的 argv（不塞 '' / 'undefined'）。
@@ -89,11 +129,11 @@ export function buildFightArgs(p: FightParams, preflight: FightPreflight): Build
     const argv = ['fight', '--times', String(times), '--medicine', String(medicine), '--stone', '0']
     if (clientType) argv.push('--client-type', clientType)
     argv.push('-a', preflight.address, '-p', prof.name)
-    return { ok: true, argv }
+    return { ok: true, argv: insertFightExtras(argv, extras) }
   }
   try {
     const input: FightRequest = { stage, times, medicine, ...(clientType ? { clientType } : {}) }
-    return { ok: true, argv: fightArgv(input, preflight.address, prof.name) }
+    return { ok: true, argv: insertFightExtras(fightArgv(input, preflight.address, prof.name), extras) }
   } catch (e) {
     const msg = (e as Error).message
     return { ok: false, error: msg, hint: '參數：{ stage: "1-7", times: 3, medicine: 0 }；省略 stage 則打目前/上次那關；碎石恆 0' }
