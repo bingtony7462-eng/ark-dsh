@@ -240,6 +240,18 @@ test('P3 maa_copilot：改走 maa run + 任務檔（copilot 不吃 --client-type
     assert.equal(v1.sha256, sha256Hex(readFileSync(v1.pinned_path)))
     assert.equal(maa.calls.length, 1)
     assert.deepEqual(maa.calls[0], v1.argv)
+
+    // dry_run：只是把 --dry-run 接在後面，不連遊戲
+    const r2 = await b.call('maa_copilot', { copilot: JSON.stringify(doc), dry_run: true })
+    const v2 = r2.value as any
+    assert.equal(v2.ok, true, JSON.stringify(v2))
+    assert.equal(v2.dry_run, true)
+    assert.equal(v2.argv[v2.argv.length - 1], '--dry-run')
+    assert.equal(v2.argv[v2.argv.length - 2], PROFILE)
+    assert.equal(maa.calls.length, 2)
+    assert.equal(maa.calls[1]![maa.calls[1]!.length - 1], '--dry-run')
+    // 沒帶 dry_run 時不得出現 --dry-run
+    assert.ok(!v1.argv.includes('--dry-run'))
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
     env.restore()
