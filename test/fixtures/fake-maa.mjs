@@ -5,12 +5,13 @@
  * maa-help-v0.7.5.txt，保證和解析測試用的是同一份基準。
  * 零網路、不呼叫真的 MAA；未知子命令一律拒絕（exit 97），避免測試誤觸真實 maa。
  */
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
+if (process.env.FAKE_MAA_LOG) { try { appendFileSync(process.env.FAKE_MAA_LOG, args.join(' ') + '\n') } catch { /* ignore */ } }
 const first = args[0]
 
 switch (first) {

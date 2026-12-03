@@ -22,7 +22,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 
 ---
 
-## 目前階段：P0 環境 + P1 護欄 + P2 Phase A/B（全部只查詢/設定）
+## 目前階段：v1.1（P0/P1/P2 A-B/L2/L3/P3 + ark-auto 日常；ark-guard 預設未武裝）
 
 | 模組 | 階段 | 狀態 |
 |---|---|---|
@@ -30,17 +30,24 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-device | P0 + P3 | PlayCover / ADB / Windows PC（win32）後端、自動偵測、截圖；`device_tap`/`device_swipe`（tier=approval，只支援 adb，武裝＋人工批准才可能送輸入） |
 | ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`/`maa_startup`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile） |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
+| ark-auto | v1.1 | 日常一條龍（7 工具）：`ark_auto_status`（query）、`ark_auto_daily`/`ark_auto_fight`/`ark_auto_copilot`/`ark_auto_startup`/`ark_auto_task`（action）、`ark_auto_stop`（configure）；經 maa-cli 子程序，dryRun 可先看 argv |
 | ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
 | ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
 | ark-planner | P2 Phase C | `ark_record_stage`（configure：關卡狀態寫入 store）、`ark_list_stages`（query）、`ark_next_stage`（query：透明可解釋的下一關建議；無資料回 todo） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊二十二個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`。
-`query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
-武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。
+對外註冊二十九個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`、`ark_auto_status`、`ark_auto_daily`、`ark_auto_fight`、`ark_auto_copilot`、`ark_auto_startup`、`ark_auto_task`、`ark_auto_stop`。
+`query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup、ark_auto_daily/fight/copilot/startup/task）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
+武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。`ark_auto_*` 與 `maa_*` 的分工見下方「ark-auto 與 maa_* 的分工」。
 
 `ark-guard` 載入後，`tier=query/configure` 的工具未武裝也可呼叫；其餘 `ark_*`（action/approval）在武裝前一律 deny。
+
+### ark-auto 與 maa_* 的分工
+
+- **`ark_auto_*`（v1.1，建議日常使用）**：日常一條龍，全部經 `maa run` 任務檔／`maa fight` 子程序；`ark_auto_daily` 可一次跑 StartUp/Recruit/Infrast/Mall（可加 Fight/Award），`ark_auto_status` 看目前任務，`ark_auto_stop` 中止整棵程序樹（結果不明會熔斷）。`ark_auto_copilot` **只吃本機 `.json` + SHA-256**（不吃 `prts://`／JSON 字串，餵錯會明確叫你去用 `maa_copilot`）。
+- **`maa_fight`／`maa_copilot`／`maa_startup`（單步/進階）**：`maa_copilot` 直接吃 `prts://<id>`、`maa://<id>`、JSON 字串或本機 `.json`，一樣有 SHA-256 釘住與 `dry_run`；`maa_fight` 支援 optional stage、`series`、`drops`、`dry_run`；`maa_startup` 只負責進大廳。適合 L3 `guide_fetch_bili` 抽到的作業碼、或想把每一步拆開驗證時使用。
+- 兩套都受同一套 ark-guard（武裝＋碎石 0＋理智藥上限＋熔斷）門禁；沒有 `ark_guard_*` 工具可以自我解除。
 
 ### P2 Phase A 資料來源決策（沒有實據就不假裝）
 
@@ -284,9 +291,12 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v0.1.2 + P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3，Windows / Node 24 實測）
+## 測試狀態（v1.1：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto，Windows / Node 24 實測）
 
-`npm test`：145 項 — 145 pass、0 fail、0 skip（`npm run typecheck` 綠）。
+`npm test`：173 項 — 163 pass、0 fail、10 skip（`npm run typecheck` 綠；10 skip 是 Windows 上需要 shell 的舊案例）。
+
+- `test/ark-auto.test.ts`（21 項）：dryRun 不 spawn、未武裝 deny、紅線（stone=1）、task 白名單/拒絕未知任務、Summary 解析（stars/goal 不臆測）、背景執行/停止/逾時、工具面 7 個 ark_auto_* 且不註冊 ark_guard_*。
+- `test/fight.test.ts`（3 項）與 `test/copilot.test.ts`（4 項）：client-type 推導/fail-fast、profile 預檢、copilot 任務檔+SHA-256 釘住。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
@@ -307,3 +317,8 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 - `test/plug-and-play.test.ts`：`registerArkTool` 宣告表契約（未武裝 `capabilities=query_only`、query/configure 放行、action 與未宣告 ark 工具 fail-closed）。
 - Windows 相關：`selectWindow` 佔位窗、`PS_SCAN/PS_CAPTURE` UTF-8、非管理員提示、`exec.run` 同步拋錯不踩 TDZ。
 - 假 adb / 假 maa 是 `test/fixtures/*.mjs`（Node 替身，零網路、不碰真機），透過 `src/shared/command.ts` 以 `node + 腳本` spawn。
+
+## 更新紀錄
+
+- **1.1.0**：合併上游 eat/ark-auto-v1.1（ark-auto 7 工具、shared/runner、ark-guard GuardDenied/uthorize/停止與流水線），保留本地 maa_fight/maa_copilot/maa_startup/device_tap/device_swipe 與 client-type/optional stage/series/drops/dry_run/prts://；工具共 29 個。
+- 1.0.0：ark-planner Phase C、L3 guide_fetch_bili、材料刷取效率、L2 遠端作業檢索。

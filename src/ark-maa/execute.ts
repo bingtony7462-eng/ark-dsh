@@ -1,21 +1,14 @@
 /**
- * ark-maa 執行命令組裝（P3）：只負責「組 argv 與跑它」，不判斷該不該跑（那由 ark-guard 決定）。
+ * ark-maa 執行命令組裝（P3 本地入口層）：只負責「組 argv 與跑它」，不判斷該不該跑（那由 ark-guard）。
  *
- * maa-cli 0.7.8 實測（2026-11-25）：
- *   - `run` 只吃 <TASK> 位置參數，`maa run fight --stage …` 會 error: unexpected argument '--stage'。
- *   - 正確是 `maa fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（上游 2eb0f55）。
- *   - `maa copilot <URI> [--formation] -a <serial> -p <profile>`；`--formation` 是布林開關（不吃值），
- *     `--support-unit-usage <0-3>` 只在 formation 時有效（預設 0，不用 support）。
- *   - **`--client-type <Official|Bilibili|Txwy|YoStarEN|YoStarJP|YoStarKR>` 一定要帶**（fight/copilot 都有）：
- *     不帶時 MaaCore 只載 base 資源、不載 `global/<client>/resource`，台服會被當國服認
- *     （asst.log 完全沒有 `load resource\global\txwy\...`）。2026-11-26 實測：不帶→卡在
- *     Fight@GoLastBattle（OCR 認到繁中「前往上一次作戰」，但比對的是簡中「前往上一次作战」）；
- *     帶上→1-7 兩分鐘正常打完。profile 的 `[connection] config=` 是 adb 連線設定名，不是客戶端。
+ * 與上游的關係：
+ *   - 合併 v1.1 後，fight/client-type 的權威實作在上游 `fight.ts`（resolveClientType / fightArgv / checkFightExtras）。
+ *   - 這裡只補上本地入口需要的「optional stage」與 `--dry-run`，其餘直接呼叫上游 fightArgv，避免兩套規則。
  *
  * 測試絕不真的 spawn：注入 `MAA_EXEC_OVERRIDES.runner`。
  */
 import { runCommand } from '../shared/command.ts'
-import { fightArgv, inspectProfile, type FightRequest } from './fight.ts'
+import { fightArgv, inspectProfile, resolveClientType, MAA_CLIENT_TYPES, type MaaClientType } from './fight.ts'
 
 export interface MaaCommandResult {
   ok: boolean
@@ -30,8 +23,9 @@ export type CommandRunner = (argv: readonly string[]) => Promise<MaaCommandResul
 
 export const MAA_EXEC_OVERRIDES: { runner?: CommandRunner } = {}
 
-/** 與上游 fightArgv 相同的 stage 規則（不另立一套、避免兩邊矛盾）。 */
-export const STAGE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+/** 統一用上游的 CLIENT_TYPE 清單（不在本地另立一套）。 */
+export const CLIENT_TYPES = MAA_CLIENT_TYPES
+export type { MaaClientType }
 
 export interface FightParams {
   /** 省略＝打目前/上次那關（maa-cli 的 STAGE 是位置參數，leave empty to fight current/last stage）。 */
@@ -39,24 +33,21 @@ export interface FightParams {
   times?: number
   medicine?: number
   stone?: number
-  /** 連戰次數（maa fight --series，-1～10；-1 關閉切換、0 自動最大）。 */
+  /** 連戰次數（maa-cli --series；上游規則 -1~6）。 */
   series?: number
-  /** 刷到指定掉落就停（maa fight -D，格式 `itemId=數量`，多筆用逗號分隔）。 */
+  /** 刷到指定掉落即停（我們的字串格式 `itemId=數量`，多筆逗號分隔）。 */
   drops?: string
   /** 只解析 argv、不連遊戲（maa fight --dry-run）。 */
   dryRun?: boolean
-  /**
-   * maa-cli 的 --client-type（Official/Txwy/…）。不帶的話 MaaCore 會用預設（國服）資源，
-   * 台服畫面全部認不出來——2026-11-26 實測：不帶時卡在 Fight@GoLastBattle（簡繁 OCR 不符）。
-   */
+  /** 已由 resolveClientType 推導好的 --client-type。 */
   clientType?: MaaClientType
 }
 
 /** -D 的格式：itemId=數量（例 30012=100）。多筆用逗號分隔，逐筆驗證避免注入。 */
 export function normalizeDrops(drops: string | undefined): string[] {
   const raw = String(drops ?? '').trim()
-  if (!raw) return []
   const out: string[] = []
+  if (!raw) return out
   for (const part of raw.split(',')) {
     const item = part.trim()
     if (!item) continue
@@ -66,11 +57,16 @@ export function normalizeDrops(drops: string | undefined): string[] {
   return out
 }
 
-/** 把 --series / -D / --dry-run 插在 -a 之前（位置不重要，但保持 argv 好讀）。 */
-function insertFightExtras(argv: string[], extras: string[]): string[] {
+function insertBeforeAddr(argv: string[], extras: string[]): string[] {
   if (!extras.length) return argv
   const i = argv.indexOf('-a')
   return i < 0 ? [...argv, ...extras] : [...argv.slice(0, i), ...extras, ...argv.slice(i)]
+}
+
+function intIn(v: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(min, Math.min(max, Math.floor(n)))
 }
 
 /** 執行前的裝置／profile 資訊（由工具層先取得）。 */
@@ -80,88 +76,73 @@ export interface FightPreflight {
   profileDir: string | null
 }
 
-export type BuildResult = { ok: true; argv: string[] } | { ok: false; error: string; hint: string }
-
-function intIn(v: unknown, min: number, max: number, fallback: number): number {
-  const n = Number(v)
-  if (!Number.isFinite(n)) return fallback
-  return Math.max(min, Math.min(max, Math.floor(n)))
-}
+export type BuildResult = { ok: true; argv: string[]; deprecated_format?: boolean } | { ok: false; error: string; hint: string }
 
 /**
  * 組 fight argv：
- * - 有 stage：`fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（stage 走 upstream 白名單）
- * - 省略 stage：`fight --times N --medicine M --stone 0 -a <serial> -p <profile>`（不塞空字串，直接省略位置參數）
+ * - 有 stage：交給上游 `fightArgv`（含 series / drops / client-type），本層只補 `--dry-run`。
+ * - 省略 stage：直接組沒有位置參數的 argv（不塞空字串）。
  */
 export function buildFightArgs(p: FightParams, preflight: FightPreflight): BuildResult {
   const stone = intIn(p.stone, 0, 99, 0)
-  if (stone > 0) {
-    // 縱深防禦：即使 guard 被繞過（或工具被直接呼叫），這裡也不組出碎石命令。
-    return { ok: false, error: 'stone_forbidden', hint: 'ark 紅線：碎石恆 0，沒有批准通道；guard 也會直接 deny' }
-  }
+  if (stone > 0) return { ok: false, error: 'stone_forbidden', hint: 'ark 紅線：碎石恆 0，沒有批准通道；guard 也會直接 deny' }
+  if (!p.clientType) return { ok: false, error: '缺少 client_type', hint: '由 ark-core.server 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN）' }
   const prof = inspectProfile(preflight.profileDir, preflight.profile)
-  if (prof.error) {
-    return { ok: false, error: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` }
-  }
+  if (prof.error) return { ok: false, error: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` }
   const times = intIn(p.times, 1, 50, 1)
   const medicine = intIn(p.medicine, 0, 99, 0)
-  const clientType = p.clientType && CLIENT_TYPES.includes(p.clientType) ? p.clientType : null
-  let extras: string[]
+  let seriesVal: number | undefined
+  if (p.series !== undefined && p.series !== null && String(p.series).trim() !== '') {
+    const s = Number(p.series)
+    if (!Number.isInteger(s) || s < -1 || s > 6) return { ok: false, error: 'series 必須是 -1~6 的整數', hint: '-1 關閉連戰切換、0 自動最大、1~6 指定次數' }
+    seriesVal = s
+  }
+  let dropsList: string[]
   try {
-    extras = []
-    if (p.series !== undefined && p.series !== null && String(p.series).trim() !== '') {
-      const s = Number(p.series)
-      if (!Number.isInteger(s) || s < -1 || s > 10) return { ok: false, error: 'series 必須是 -1~10 的整數', hint: '-1 關閉連戰切換、0 自動最大、1~10 指定次數' }
-      extras.push('--series', String(s))
-    }
-    for (const d of normalizeDrops(p.drops)) extras.push('-D', d)
-    if (p.dryRun === true) extras.push('--dry-run')
+    dropsList = normalizeDrops(p.drops)
   } catch (e) {
     return { ok: false, error: (e as Error).message, hint: 'drops 形如 "30012=100" 或 "30012=100,30011=50"' }
   }
+  const extras: string[] = []
+  if (seriesVal !== undefined) extras.push('--series', String(seriesVal))
+  for (const d of dropsList) extras.push('-D', d)
+  if (p.dryRun === true) extras.push('--dry-run')
   const stage = String(p.stage ?? '').trim()
   if (!stage) {
-    // 省略 stage：直接組沒有位置參數的 argv（不塞 '' / 'undefined'）。
-    // 仍套用與 fightArgv 相同的 address 檢查（不重複 stage 校驗，因為根本沒給）。
     if (!preflight.address || /^-|[\s\0]/.test(preflight.address)) {
       return { ok: false, error: '無效的 ADB 序號', hint: 'address 由 device.fightAddress() 取得；請確認 adb serial 設定' }
     }
-    const argv = ['fight', '--times', String(times), '--medicine', String(medicine), '--stone', '0']
-    if (clientType) argv.push('--client-type', clientType)
-    argv.push('-a', preflight.address, '-p', prof.name)
-    return { ok: true, argv: insertFightExtras(argv, extras) }
+    const argv = ['fight', '--times', String(times), '--medicine', String(medicine), '--stone', '0', '--client-type', p.clientType, ...extras, '-a', preflight.address, '-p', prof.name]
+    return { ok: true, argv }
   }
   try {
-    const input: FightRequest = { stage, times, medicine, ...(clientType ? { clientType } : {}) }
-    return { ok: true, argv: insertFightExtras(fightArgv(input, preflight.address, prof.name), extras) }
+    const base = fightArgv({ stage, times, medicine, clientType: p.clientType }, preflight.address, prof.name, p.clientType)
+    return { ok: true, argv: insertBeforeAddr(base, extras) }
   } catch (e) {
     const msg = (e as Error).message
     return { ok: false, error: msg, hint: '參數：{ stage: "1-7", times: 3, medicine: 0 }；省略 stage 則打目前/上次那關；碎石恆 0' }
   }
 }
 
-/** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
-export const CLIENT_TYPES = ['Official', 'Bilibili', 'Txwy', 'YoStarEN', 'YoStarJP', 'YoStarKR'] as const
-export type MaaClientType = (typeof CLIENT_TYPES)[number]
-
-/** ark-core server → MAA CLIENT_TYPE。推不出來就回錯誤，不亂猜。 */
+/** ark-core server → MAA CLIENT_TYPE（用上游 resolveClientType，推不出或矛盾就回錯誤）。 */
 export function clientTypeForServer(server: string, override?: string): { client_type: MaaClientType } | { error: string } {
   const wanted = (override ?? '').trim()
-  if (wanted) {
-    const hit = CLIENT_TYPES.find(c => c.toLowerCase() === wanted.toLowerCase())
-    if (!hit) return { error: `clientType 覆寫值不合法：${wanted}；可用：${CLIENT_TYPES.join(' / ')}` }
-    return { client_type: hit }
+  try {
+    if (wanted) {
+      const hit = MAA_CLIENT_TYPES.find(c => c.toLowerCase() === wanted.toLowerCase())
+      if (!hit) return { error: `clientType 覆寫值不合法：${wanted}；可用：${MAA_CLIENT_TYPES.join(' / ')}` }
+      return { client_type: resolveClientType(server, hit) }
+    }
+    return { client_type: resolveClientType(server, undefined) }
+  } catch (e) {
+    return { error: (e as Error).message }
   }
-  const map: Record<string, MaaClientType> = { cn: 'Official', tw: 'Txwy', jp: 'YoStarJP', global: 'YoStarEN' }
-  const hit = map[server]
-  if (!hit) return { error: `無法從 server=${server || '(unset)'} 推導 MAA CLIENT_TYPE；請用 ark_configure 設定 server（cn/tw/jp/global），或在 ark-maa config 設 clientType（${CLIENT_TYPES.join(' / ')}）` }
-  return { client_type: hit }
 }
 
 /** 組 startup argv：`startup <CLIENT_TYPE> -a <serial> -p <profile>`。 */
 export function buildStartupArgs(clientType: MaaClientType, address: string, profile: string): BuildResult {
-  const hit = CLIENT_TYPES.find(c => c === clientType)
-  if (!hit) return { ok: false, error: `不支援的 CLIENT_TYPE：${String(clientType)}`, hint: `可用：${CLIENT_TYPES.join(' / ')}` }
+  const hit = (MAA_CLIENT_TYPES as readonly string[]).includes(clientType) ? clientType : null
+  if (!hit) return { ok: false, error: `不支援的 CLIENT_TYPE：${String(clientType)}`, hint: `可用：${MAA_CLIENT_TYPES.join(' / ')}` }
   if (!address || !profile) return { ok: false, error: 'startup 需要 address 與 profile', hint: 'address 由 device.fightAddress() 取得；profile 由 ark-maa config 指定' }
   return { ok: true, argv: ['startup', hit, '-a', address, '-p', profile] }
 }

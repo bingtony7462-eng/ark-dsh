@@ -124,7 +124,7 @@ test('P3 profile 預檢：profile 不存在要明確提示 maa init -n，不讓�
     assert.equal(maa.calls.length, 0, 'profile 缺失時不得真的執行')
 
     // pure 版本也一樣（不經過工具層）
-    const built = buildFightArgs({ stage: '1-7' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
+    const built = buildFightArgs({ stage: '1-7', clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(built.ok, false)
     assert.match((built as any).error, new RegExp(`maa init -n ${PROFILE}`))
   } finally {
@@ -323,25 +323,25 @@ test('P3 maa_fight：非法 stage 與 times 邊界（照真實位置參數）', 
 test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺失、copilot 旗標', () => {
   const env = fightEnv()
   try {
-    const argv = fightArgv({ stage: '1-7', times: 2, medicine: 1 }, SERIAL, PROFILE)
-    assert.deepEqual(argv, ['fight', '1-7', '--times', '2', '--medicine', '1', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    const argv = fightArgv({ stage: '1-7', times: 2, medicine: 1 }, SERIAL, PROFILE, 'Txwy')
+    assert.deepEqual(argv, ['fight', '1-7', '--times', '2', '--medicine', '1', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
 
-    const fight = buildFightArgs({ stage: '1-7', times: 2, medicine: 1 }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
+    const fight = buildFightArgs({ stage: '1-7', times: 2, medicine: 1, clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(fight.ok, true)
     assert.deepEqual((fight as any).argv, argv)
 
-    const noStage = buildFightArgs({ times: 2, medicine: 0 }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
+    const noStage = buildFightArgs({ times: 2, medicine: 0, clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(noStage.ok, true)
-    assert.deepEqual((noStage as any).argv, ['fight', '--times', '2', '--medicine', '0', '--stone', '0', '-a', SERIAL, '-p', PROFILE])
+    assert.deepEqual((noStage as any).argv, ['fight', '--times', '2', '--medicine', '0', '--stone', '0', '--client-type', 'Txwy', '-a', SERIAL, '-p', PROFILE])
 
-    const stone = buildFightArgs({ stage: '1-7', stone: 1 }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
+    const stone = buildFightArgs({ stage: '1-7', stone: 1, clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(stone.ok, false)
     assert.equal((stone as any).error, 'stone_forbidden')
 
-    const badStage = buildFightArgs({ stage: '1-7; rm -rf /' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
+    const badStage = buildFightArgs({ stage: '1-7; rm -rf /', clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(badStage.ok, false)
 
-    const noProfile = buildFightArgs({ stage: '1-7' }, { address: SERIAL, profile: PROFILE, profileDir: 'C:\\nonexistent\\maa-config' })
+    const noProfile = buildFightArgs({ stage: '1-7', clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: 'C:\\nonexistent\\maa-config' })
     assert.equal(noProfile.ok, false)
     assert.match((noProfile as any).error, /maa init -n tw-local/)
 

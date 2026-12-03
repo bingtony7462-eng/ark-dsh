@@ -1,18 +1,19 @@
 /**
- * ark-maa：maa-cli 橋接。P0 只做「探測」：二進制位置（含本機常見安裝路徑免重開終端機自動找尋）、版本、子命令、目錄。
- * 會改變遊戲狀態的 maa_fight / maa_copilot / maa_daily 等需 ark-guard（P1）才註冊。
+ * ark-maa：maa-cli 橋接。只做「探測」與「參數建構」：二進制位置（含本機常見安裝路徑自動找尋）、版本、子命令、目錄、argv。
+ * 本模組不啟動任何 MAA 任務；實際執行由 ark-auto（v1.1，需 ark-guard）負責。
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { runCommand } from '../shared/command.ts'
+import { fightArgv, inspectProfile, resolveClientType, type FightRequest } from './fight.ts'
+import { prepareCopilot, prepareCopilotRun, verifyPinnedCopilot, type CopilotRequest, type CopilotPlan } from './copilot.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes, executionPath } from './probe.ts'
-import { inspectProfile } from './fight.ts'
 import { buildFightArgs, buildStartupArgs, clientTypeForServer, runMaaCommand } from './execute.ts'
-import { prepareCopilotRun, verifyPinnedCopilot } from './copilot.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import type {} from '../ark-core/index.ts'
 import type {} from '../ark-device/index.ts'
@@ -87,7 +88,7 @@ export class ArkMaa extends Service {
     binary: z.string().default('maa'),
     fallbackBinary: z.string().default('maa-cli'),
     profile: z.string().default('default').description('maa-cli profiles/<name>.toml'),
-    clientType: z.string().default('').description('maa startup 的 CLIENT_TYPE 覆寫（空＝由 ark-core.server 推導）'),
+    clientType: z.string().default('').description('CLIENT_TYPE 覆寫（空＝由 ark-core.server 推導）'),
   }) as unknown as z<ArkMaaConfig>
 
   readonly config: ArkMaaConfig
@@ -109,7 +110,8 @@ export class ArkMaa extends Service {
     }
     const base: MaaProbe = {
       found: false, binary: null, version_flag: null, cli_version: null, core_version: null,
-      core_ready: false, config_dir: null, profile: inspectProfile(null, this.config.profile), usage: null, subcommands: [], routes: null,
+      core_ready: false, config_dir: null, usage: null, subcommands: [], routes: null,
+      profile: inspectProfile(null, this.config.profile),
       probed_at: new Date().toISOString(), errors,
       install_hint: installHintForPlatform(),
     }
@@ -148,6 +150,52 @@ export class ArkMaa extends Service {
     return { loaded: true, ...p, execution_path: executionPath(runtime, p.routes) }
   }
 
+  /** P0 唯讀預檢，僅回傳 argv；不執行 fight，也不代表 guard 已批准。 */
+  async buildFightArgs(input: FightRequest, signal: AbortSignal): Promise<string[]> {
+    const clientType = resolveClientType(this.ctx.ark.effectiveSettings().server, input.clientType)
+    const device = this.ctx.get('arkDevice')
+    if (!device) throw new Error('ark-device 未載入')
+    const address = await device.fightAddress(signal)
+    const p = await this.probe(signal)
+    if (!p.core_ready || p.routes?.fight !== 'maa fight') throw new Error('MaaCore 或內建 fight 子命令未就緒')
+    if (!p.profile.path || p.profile.error) throw new Error(p.profile.error ?? '缺少指定的 profile')
+    return fightArgv(input, address, p.profile.name, clientType)
+  }
+
+  /**
+   * P0 唯讀預檢（僅寫 ark-dsh 資料目錄）：固定作業副本、寫 maa run 任務檔並回傳 argv。
+   * maa copilot 不接受 --client-type，所以改用任務檔頂層 client_type 讓非國服載入對應資源。
+   * 不執行作業，也不代表 guard 已批准；執行前須以 verifyPinnedCopilot 再核對雜湊。
+   */
+  async buildCopilotArgs(input: CopilotRequest, signal: AbortSignal): Promise<CopilotPlan> {
+    const clientType = resolveClientType(this.ctx.ark.effectiveSettings().server, input.clientType)
+    const device = this.ctx.get('arkDevice')
+    if (!device) throw new Error('ark-device 未載入')
+    const address = await device.fightAddress(signal)
+    const p = await this.probe(signal)
+    if (!p.core_ready || !p.subcommands.includes('run')) throw new Error('MaaCore 或 run 子命令未就緒')
+    if (!p.profile.path || p.profile.error) throw new Error(p.profile.error ?? '缺少指定的 profile')
+    return prepareCopilot(this.ctx.ark.config.dataDir, input, clientType, address, p.profile.name)
+  }
+
+  /**
+   * 執行目標（唯讀）：探測 maa-cli、確認 MaaCore 與 profile 就緒、取得明確 ADB 位址。
+   * 供 ark-auto 在實際執行前使用；不啟動任務。
+   */
+  async executionTarget(signal: AbortSignal, need: 'fight' | 'run' | 'startup', profileOverride?: string): Promise<{ binary: string; address: string; profile: string; cli_version: string | null; core_version: string | null }> {
+    const device = this.ctx.get('arkDevice')
+    if (!device) throw new Error('ark-device 未載入')
+    const address = await device.fightAddress(signal)
+    const p = await this.probe(signal)
+    if (!p.found || !p.binary) throw new Error('找不到 maa-cli')
+    if (!p.core_ready) throw new Error('MaaCore 未就緒')
+    if (need === 'fight' && p.routes?.fight !== 'maa fight') throw new Error('maa-cli 缺少內建 fight 子命令')
+    if (!p.subcommands.includes(need)) throw new Error(`maa-cli 缺少 ${need} 子命令`)
+    const profile = profileOverride ? inspectProfile(p.config_dir, profileOverride) : p.profile
+    if (!profile.path || profile.error) throw new Error(profile.error ?? '缺少指定的 profile')
+    return { binary: p.binary, address, profile: profile.name, cli_version: p.cli_version, core_version: p.core_version }
+  }
+
   async status(signal: AbortSignal): Promise<Record<string, unknown>> {
     return this.statusForRuntime(signal, this.ctx.ark.effectiveSettings().runtime)
   }
@@ -173,9 +221,9 @@ export const toolsPlugin = {
       if (!probe.found) return { ok: false as const, reason: '找不到 maa-cli；請先安裝（見 README 的 winget / Homebrew 段落）', probe }
       if (!probe.core_ready) return { ok: false as const, reason: probe.install_hint ?? 'MaaCore 尚未就緒，請執行 maa-cli install', probe }
       const routeOk = route === 'fight' ? probe.routes?.fight === 'maa fight'
-        : route === 'copilot' ? probe.routes?.copilot === 'maa copilot'
+        : route === 'copilot' ? probe.subcommands.includes('run')
           : probe.routes?.startup === 'maa startup'
-      if (!routeOk) return { ok: false as const, reason: `內建 ${route} 子命令不可用（不再 fallback 到 maa run；請更新 maa-cli）`, probe }
+      if (!routeOk) return { ok: false as const, reason: `內建 ${route} 子命令不可用（請更新 maa-cli）`, probe }
       let address: string
       try {
         address = await ctx.arkDevice.fightAddress(signal)
@@ -193,7 +241,7 @@ export const toolsPlugin = {
     })))
 
     // maa_fight：tier=action（未武裝一律 deny）。碎石/理智藥的上限由 ark-guard 的 pre-execute 判；
-    // 這裡再擋一次 stone>0（縱深防禦），並把 medicine 記進 guard 的每日帳本（由 guard 的 tools/execute 記錄）。
+    // 這裡再擋一次 stone>0（縱深防禦）。
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_fight',
       description: '跑指定關卡 N 次（只支援 adb；未武裝時 ark-guard 會 deny）。**stage 可省略：省略＝打目前/上次那關（maa-cli 的 STAGE 位置參數 leave empty），可能不是你要的關卡**。medicine 受每日上限約束，stone 一律被拒（紅線）。語法：maa fight [<stage>] --times N --medicine M --stone 0 --client-type <T> -a <serial> -p <profile>；CLIENT_TYPE 由 server 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN，可用 ark-maa config.clientType 覆寫），不帶會把台服當國服認。執行前會檢查 profile 存在。',
@@ -202,7 +250,7 @@ export const toolsPlugin = {
         times: { type: 'number', description: '跑幾次（1~50，預設 1）' },
         medicine: { type: 'number', description: '使用理智藥數量（受 guard.medicineDailyLimit 約束，預設 0）' },
         stone: { type: 'number', description: '源石數量；ark 紅線是 0，>0 一律被拒' },
-        series: { type: 'number', description: '選填：連戰次數（maa fight --series，-1~10；-1 關閉切換、0 自動最大、1~10 指定）' },
+        series: { type: 'number', description: '選填：連戰次數（maa fight --series，-1~6；-1 關閉切換、0 自動最大、1~6 指定）' },
         drops: { type: 'string', description: '選填：刷到指定掉落就停（maa fight -D），格式 "itemId=數量"，多筆用逗號分隔，例如 "30012=100,30011=50"' },
         dry_run: { type: 'boolean', description: '選填：只解析 argv、不連遊戲（maa fight --dry-run）' },
       },
@@ -211,7 +259,6 @@ export const toolsPlugin = {
         const runtime = ctx.ark.effectiveSettings().runtime
         const runtimeError = executionRuntimeError(runtime)
         if (runtimeError) return asJson({ ok: false, todo: true, reason: runtimeError, runtime })
-        // 縱深防禦：先拒碎石，連探測都不必做（guard 通常已在 pre-execute 擋掉）
         if (Number(args.stone ?? 0) > 0) {
           return asJson({ ok: false, todo: false, reason: 'stone_forbidden：ark 紅線碎石恆 0，沒有批准通道', hint: '移除 stone 或設為 0' })
         }
@@ -244,7 +291,7 @@ export const toolsPlugin = {
 
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_copilot',
-      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。注意：maa-cli 的 copilot 子命令不吃 --client-type（帶了會 unexpected argument），所以本工具改走 `maa run <任務檔>`，在任務檔頂層寫 client_type，台服才會載 txwy 資源。輸入接受 prts://<id>、純數字 id、舊 maa://<id>（標 deprecated_format）、JSON 字串、本機 .json 絕對路徑；作業會以 SHA-256 釘成本地副本再執行。只支援一般作業（type=Copilot），保全派駐／悖論模擬要用對應任務。',
+      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。maa-cli 的 copilot 子命令不吃 --client-type，所以改走 `maa run <任務檔>`，任務檔頂層寫 client_type。輸入接受 prts://<id>、純數字 id、舊 maa://<id>（標 deprecated_format）、JSON 字串、本機 .json 絕對路徑；作業以 SHA-256 釘成本地副本再執行。只支援一般作業（type=Copilot）。',
       parameters: {
         copilot: { type: 'string', description: '作業 id（"12345"）、prts://<id>、舊 maa://<id>、JSON 字串、或本機 .json 絕對路徑；作業集 prts://s<id> 暫不支援' },
         formation: { type: 'boolean', description: '是否讓 MAA 自動編隊（formation，預設 false＝用你自己編好的隊）' },
@@ -264,7 +311,6 @@ export const toolsPlugin = {
         if (prof.error) return asJson({ ok: false, todo: false, reason: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` })
         const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
         if ('error' in ct) return asJson({ ok: false, todo: true, reason: ct.error, server: ctx.ark.effectiveSettings().server })
-        // maa copilot 不吃 --client-type → 一律走 maa run + 任務檔（頂層 client_type），見 copilot.ts
         const plan = await prepareCopilotRun({
           input,
           dataDir: ctx.ark.config.dataDir,
@@ -275,7 +321,6 @@ export const toolsPlugin = {
           loopTimes: Number(args.loop_times ?? 1),
         })
         if (plan.ok !== true) return asJson({ ok: false, todo: false, reason: plan.error, hint: plan.hint, address: pf.address, profile: prof.name, client_type: ct.client_type })
-        // 執行前再核對一次釘住的副本（避免規劃後被換掉）
         try {
           verifyPinnedCopilot(plan.pinned_path, plan.sha256)
         } catch (e) {
@@ -308,8 +353,7 @@ export const toolsPlugin = {
       },
     })))
 
-    // maa_startup：進大廳（按 START、點公告）。對應 MAA 的 startup 任務；
-    // CLIENT_TYPE 不寫死，由 ark-core.server 推導（可在 ark-maa config 用 clientType 覆寫）。
+    // maa_startup：進大廳（按 START、點公告）。
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_startup',
       description: '啟動遊戲並進大廳（對應 MAA startup 任務：自己按 START、點公告）。只支援 adb；未武裝時 guard deny。CLIENT_TYPE 由 server 推導（cn→Official、tw→Txwy、jp→YoStarJP、global→YoStarEN），可在 ark-maa config.clientType 覆寫。',
@@ -358,5 +402,9 @@ export const Config = ArkMaa.Config
 export function apply(ctx: Context, config: ArkMaaConfig) {
   ctx.plugin(ArkMaa, config)
   ctx.plugin(toolsPlugin)
-  ctx.effect(() => ctx.ark.registerModule('ark-maa', { stage: 'P3', implemented: true, note: '探測（P0）＋執行類 maa_fight / maa_copilot / maa_startup（P3，tier=action；只支援 adb、未武裝由 guard deny）' }))
+  ctx.effect(() => ctx.ark.registerModule('ark-maa', { stage: 'P0', implemented: true, note: '探測（含自動路徑搜尋）與 argv / 任務檔建構；實際執行由 ark-auto（需 ark-guard）負責' }))
 }
+
+export { verifyPinnedCopilot, parseCopilotJson, prepareCopilotRun, type CopilotRequest, type CopilotPlan } from './copilot.ts'
+export { resolveClientType, serverReport, checkFightExtras, fightArgv, MAA_CLIENT_TYPES, type MaaClientType, type FightRequest } from './fight.ts'
+export { prepareCopilot } from './copilot.ts'

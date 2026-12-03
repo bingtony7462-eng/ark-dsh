@@ -125,15 +125,16 @@ test('找不到 maa 時回報 found=false', async () => {
 test('工具面：查詢/設定/執行/批准四類都在，且沒有任何 arm/授權類工具', async () => {
   const b = await boot({ runtime: 'unset', guard: {} })
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
-  assert.deepEqual(names, ['ark_configure', 'ark_list_stages', 'ark_next_stage', 'ark_record_stage', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'device_swipe', 'device_tap', 'guide_fetch_bili', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_copilot', 'maa_fight', 'maa_probe', 'maa_startup'])
+  assert.deepEqual(names, ['ark_auto_copilot', 'ark_auto_daily', 'ark_auto_fight', 'ark_auto_startup', 'ark_auto_status', 'ark_auto_stop', 'ark_auto_task', 'ark_configure', 'ark_list_stages', 'ark_next_stage', 'ark_record_stage', 'ark_screenshot', 'ark_status', 'box_find_substitute', 'box_import', 'box_query', 'copilot_diagnose', 'copilot_dry_run', 'copilot_validate', 'device_swipe', 'device_tap', 'guide_fetch_bili', 'guide_import', 'guide_search', 'guide_search_remote', 'maa_copilot', 'maa_fight', 'maa_probe', 'maa_startup'])
   const tiers = new Set([...b.ctx.ark.toolDeclarations.values()].map(d => d.tier))
   assert.deepEqual([...tiers].sort(), ['action', 'approval', 'configure', 'query'])
   assert.deepEqual(names.filter(n => /guard|arm|unarm|enable|disable|approv|grant/i.test(n)), [], '不得有武裝／授權類工具')
   // 未武裝時：action/approval 全部被 guard deny；不存在的工具仍是 unknown
-  for (const n of ['maa_fight', 'maa_copilot', 'device_tap', 'device_swipe']) {
-    const r = await b.call(n, n.startsWith('device') ? { x: 1, y: 2, x1: 1, y1: 2, x2: 3, y2: 4 } : { stage: '1-7', copilot: '1' })
-    assert.equal(r.isError, true)
-    assert.match(r.isError ? r.error.message : '', /\[ark-guard:not-armed\]/)
+  for (const n of ['maa_fight', 'maa_copilot', 'maa_startup', 'device_tap', 'device_swipe', 'ark_auto_daily', 'ark_auto_fight', 'ark_auto_copilot', 'ark_auto_startup']) {
+    const args = n.startsWith('device') ? { x: 1, y: 2, x1: 1, y1: 2, x2: 3, y2: 4 } : n === 'maa_copilot' ? { copilot: '1' } : { stage: '1-7' }
+    const r = await b.call(n, args)
+    assert.equal(r.isError, true, n)
+    assert.match(r.isError ? r.error.message : '', /\[ark-guard:not-armed\]/, n)
   }
   for (const n of ['maa_daily', 'device_longpress', 'ark_guard_arm']) {
     const r = await b.call(n)

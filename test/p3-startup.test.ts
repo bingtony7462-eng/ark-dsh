@@ -114,7 +114,7 @@ test('maa_startup：server 未設定且無覆寫 → 明確錯誤，不猜', asy
     const r = await b.call('maa_startup', {})
     const v = r.value as any
     assert.equal(v.ok, false)
-    assert.match(v.reason, /無法從 server=unset 推導/)
+    assert.match(v.reason, /未設定伺服器/)
     assert.equal(maa.calls.length, 0)
   } finally {
     delete MAA_EXEC_OVERRIDES.runner
@@ -202,8 +202,8 @@ test('maa_startup：純函式 clientType 映射與 argv；tier=action', async ()
   assert.deepEqual(clientTypeForServer('global'), { client_type: 'YoStarEN' })
   const unset = clientTypeForServer('unset')
   assert.ok('error' in unset)
-  assert.match(unset.error, /無法從 server/)
-  assert.deepEqual(clientTypeForServer('tw', 'YoStarKR'), { client_type: 'YoStarKR' })
+  assert.match(unset.error, /未設定伺服器/)
+  assert.deepEqual(clientTypeForServer('tw', 'YoStarKR'), { error: 'clientType YoStarKR 與伺服器 tw 不符（允許：Txwy）' })
   assert.deepEqual(buildStartupArgs('Txwy', SERIAL, PROFILE), { ok: true, argv: ['startup', 'Txwy', '-a', SERIAL, '-p', PROFILE] })
   const b = await boot({ runtime: 'adb', server: 'tw', guard: {} })
   try {

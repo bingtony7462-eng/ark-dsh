@@ -35,6 +35,23 @@ export interface ArkGuardConfig {
     stallTimeoutMs: number;
     watchdogIntervalMs: number;
     sensitiveTools: string[];
+    /** 信用商店是否允許購買（false = 只領取）。 */
+    allowCreditPurchase: boolean;
+    /** 公招是否允許加急（false = 不加急）。 */
+    allowRecruitExpedite: boolean;
+}
+/** 執行前複查失敗（ark-auto 等模組會 catch 這個錯誤並回報原因）。 */
+export declare class GuardDenied extends Error {
+    readonly code: string;
+    constructor(code: string, message: string);
+}
+export interface AuthorizeRequest {
+    run_id: string;
+    tool: string;
+    module: string;
+    dry_run: boolean;
+    medicine: number;
+    stone: number;
 }
 declare module '@deepseek-ai/cordis' {
     interface Context {
@@ -66,11 +83,25 @@ export declare class ArkGuard extends Service {
     private device;
     /** 帳本寫入失敗 → 之後不准再用理智藥（記不到帳就不准用）。 */
     private ledgerBroken;
+    /** 允許「未武裝但 dryRun」的模組（ark-auto 的 dryRun 用；只影響 action/approval）。 */
+    private readonly dryRunModules;
     constructor(ctx: Context, config: ArkGuardConfig);
     /** 武裝只認設定檔，而且 approver 必須是主人本人（白名單寫死）。 */
     get armed(): boolean;
     get approverAuthorized(): boolean;
     get capabilities(): 'guarded' | 'query_only';
+    /** ark-auto 的 dryRun：未武裝時允許該模組的 action/approval 工具（只產生 argv，不 spawn）。 */
+    allowUnarmedDryRun(module: string): () => void;
+    /** 執行前複查（縱深防禦）：碎石、理智藥上限、武裝、熔斷。違反時拋 GuardDenied。 */
+    authorize(req: AuthorizeRequest): void;
+    /** ark-auto 實際開跑前保留理智藥額度（記帳）。dryRun 不會呼叫。 */
+    reserveMedicine(runId: string, tool: string, amount: number): Record<string, unknown>;
+    /** ark-auto 的黑畫面/逾時/結果不明：強制熔斷並回狀態。 */
+    trip(runId: string, reason: string, evidence: Record<string, unknown>): Record<string, unknown>;
+    /** 給 ark-auto 用的狀態快照（語意與 summary 相同）。 */
+    status(): Record<string, unknown>;
+    /** 人工復位熔斷（程式內部 API；**沒有**暴露成 ark 工具，維持「工具面不得有 guard/授權類工具」）。 */
+    resetBreaker(runId: string, note: string): Record<string, unknown>;
     /** 給指紋與啟動留痕用的設定快照（行為相關欄位，排序後穩定）。 */
     private configSnapshot;
     /**
@@ -114,6 +145,8 @@ export declare class ArkGuard extends Service {
     /** ark_status 用：一眼看完 guard 現況，不含任何操作。 */
     summary(): Record<string, unknown>;
 }
+/** approval 層的 ask 包裝（上游相容；目前沒有暴露 ark_guard_reset 工具，所以只會 passthrough）。 */
+export declare function approvalGate(name: string, next: () => Promise<PreToolDecision>): Promise<PreToolDecision>;
 export declare const gatePlugin: {
     name: string;
     inject: readonly ["tools", "ark", "arkGuard"];

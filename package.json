@@ -1,8 +1,8 @@
 {
   "name": "ark-dsh",
-  "version": "0.1.2-p1",
+  "version": "1.1.0",
   "type": "module",
-  "description": "明日方舟自動遊玩 dsh 插件組（v1.1，P0 環境 + P1 ark-guard 已實作，guard 預設未武裝＝只能查詢）",
+  "description": "明日方舟自動遊玩 dsh 隨插即用插件組（v1.1：P0 環境偵測 + ark-guard 安全門禁 + ark-auto MAA 日常一條龍）",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -67,6 +67,10 @@
     "./ark-strategy": {
       "types": "./lib/types/ark-strategy/index.d.ts",
       "default": "./lib/ark-strategy/index.js"
+    },
+    "./ark-auto": {
+      "types": "./lib/types/ark-auto/index.d.ts",
+      "default": "./lib/ark-auto/index.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"

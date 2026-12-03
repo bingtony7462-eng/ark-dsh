@@ -90,7 +90,7 @@ test('dsh.bundle 清單與預編譯契約：package.json、cordis.patch.yml 與�
   assert.ok(pkg.peerDependencies?.['@deepseek-ai/dsh-tools'])
 
   const patch = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
-  const modules = ['ark-core', 'ark-device', 'ark-maa', 'ark-guard', 'ark-box', 'ark-guide', 'ark-copilot', 'ark-planner', 'ark-strategy']
+  const modules = ['ark-core', 'ark-device', 'ark-maa', 'ark-guard', 'ark-box', 'ark-guide', 'ark-copilot', 'ark-planner', 'ark-strategy', 'ark-auto']
   for (const m of modules) {
     assert.ok(patch.includes(`id: ${m}`), `cordis.patch.yml 缺少 id: ${m}`)
     assert.ok(patch.includes(`name: 'ark-dsh/${m}'`), `cordis.patch.yml 缺少 name: 'ark-dsh/${m}'`)

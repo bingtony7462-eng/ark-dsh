@@ -1,3 +1,4 @@
+import { type MaaClientType } from './fight.ts';
 export interface MaaCommandResult {
     ok: boolean;
     code: number | null;
@@ -10,24 +11,22 @@ export type CommandRunner = (argv: readonly string[]) => Promise<MaaCommandResul
 export declare const MAA_EXEC_OVERRIDES: {
     runner?: CommandRunner;
 };
-/** 與上游 fightArgv 相同的 stage 規則（不另立一套、避免兩邊矛盾）。 */
-export declare const STAGE_RE: RegExp;
+/** 統一用上游的 CLIENT_TYPE 清單（不在本地另立一套）。 */
+export declare const CLIENT_TYPES: readonly ["Official", "Bilibili", "Txwy", "YoStarEN", "YoStarJP", "YoStarKR"];
+export type { MaaClientType };
 export interface FightParams {
     /** 省略＝打目前/上次那關（maa-cli 的 STAGE 是位置參數，leave empty to fight current/last stage）。 */
     stage?: string;
     times?: number;
     medicine?: number;
     stone?: number;
-    /** 連戰次數（maa fight --series，-1～10；-1 關閉切換、0 自動最大）。 */
+    /** 連戰次數（maa-cli --series；上游規則 -1~6）。 */
     series?: number;
-    /** 刷到指定掉落就停（maa fight -D，格式 `itemId=數量`，多筆用逗號分隔）。 */
+    /** 刷到指定掉落即停（我們的字串格式 `itemId=數量`，多筆逗號分隔）。 */
     drops?: string;
     /** 只解析 argv、不連遊戲（maa fight --dry-run）。 */
     dryRun?: boolean;
-    /**
-     * maa-cli 的 --client-type（Official/Txwy/…）。不帶的話 MaaCore 會用預設（國服）資源，
-     * 台服畫面全部認不出來——2026-11-26 實測：不帶時卡在 Fight@GoLastBattle（簡繁 OCR 不符）。
-     */
+    /** 已由 resolveClientType 推導好的 --client-type。 */
     clientType?: MaaClientType;
 }
 /** -D 的格式：itemId=數量（例 30012=100）。多筆用逗號分隔，逐筆驗證避免注入。 */
@@ -41,6 +40,7 @@ export interface FightPreflight {
 export type BuildResult = {
     ok: true;
     argv: string[];
+    deprecated_format?: boolean;
 } | {
     ok: false;
     error: string;
@@ -48,14 +48,11 @@ export type BuildResult = {
 };
 /**
  * 組 fight argv：
- * - 有 stage：`fight <stage> --times N --medicine M --stone 0 -a <serial> -p <profile>`（stage 走 upstream 白名單）
- * - 省略 stage：`fight --times N --medicine M --stone 0 -a <serial> -p <profile>`（不塞空字串，直接省略位置參數）
+ * - 有 stage：交給上游 `fightArgv`（含 series / drops / client-type），本層只補 `--dry-run`。
+ * - 省略 stage：直接組沒有位置參數的 argv（不塞空字串）。
  */
 export declare function buildFightArgs(p: FightParams, preflight: FightPreflight): BuildResult;
-/** maa-cli startup 的 CLIENT_TYPE 值（0.7.8 --help 實測；大小寫固定，跟 profile 的 config= 不同）。 */
-export declare const CLIENT_TYPES: readonly ["Official", "Bilibili", "Txwy", "YoStarEN", "YoStarJP", "YoStarKR"];
-export type MaaClientType = (typeof CLIENT_TYPES)[number];
-/** ark-core server → MAA CLIENT_TYPE。推不出來就回錯誤，不亂猜。 */
+/** ark-core server → MAA CLIENT_TYPE（用上游 resolveClientType，推不出或矛盾就回錯誤）。 */
 export declare function clientTypeForServer(server: string, override?: string): {
     client_type: MaaClientType;
 } | {

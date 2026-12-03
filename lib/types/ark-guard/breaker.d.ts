@@ -46,6 +46,8 @@ export declare class CircuitBreaker {
     private operation;
     private lastProgressAt;
     constructor(thresholds?: Partial<BreakerThresholds>);
+    /** 人工復位（只給程式內部的 resetBreaker 用；沒有暴露成工具）。 */
+    reset(): void;
     get isOpen(): boolean;
     get trip(): TripRecord | null;
     get activeStage(): string | null;
@@ -66,5 +68,7 @@ export declare class CircuitBreaker {
     endOperation(): void;
     /** 卡住判定：只有「有進行中的操作」且長時間沒有進展才算。 */
     checkStall(now?: number): TripRecord | null;
+    /** 外部強制熔斷（ark-auto 的黑畫面/逾時/結果不明）。 */
+    forceTrip(code: TripCode, stage: string, step: string, now?: number): TripRecord;
     private latch;
 }

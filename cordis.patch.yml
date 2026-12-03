@@ -1,7 +1,7 @@
 # ark-dsh 標準 dsh bundle 自動掛載層（隨插即用，免手改路徑）
 # 安裝指令：dsh plugin --profile web add github:bingtony7462-eng/ark-dsh
 # 或本地目錄：dsh plugin --profile web add ./ark-dsh
-# 九個獨立 Cordis 插件各自擁有獨立 id，使用者可在自己的 profile cordis.patch.yml 單獨覆寫 config 或設 disabled: true。
+# 十個獨立 Cordis 插件（v1.1 新增 ark-auto）各自擁有獨立 id，使用者可在自己的 profile cordis.patch.yml 單獨覆寫 config 或設 disabled: true。
 - insert:
     - id: ark-core
       name: 'ark-dsh/ark-core'
@@ -22,6 +22,13 @@
         profile: default
     - id: ark-guard
       name: 'ark-dsh/ark-guard'
+      config:
+        armed: false               # 安全預設：執行類工具全部拒絕。確認環境後由「人」改成 true；沒有工具可以改它
+        medicinePerTaskLimit: 0    # 單次任務最多理智藥
+        medicineDailyLimit: 0      # 每日（04:00 換日）最多理智藥
+        allowCreditPurchase: false # 信用商店只領取，不購買
+        allowRecruitExpedite: false
+        dayResetHour: 4
     - id: ark-box
       name: 'ark-dsh/ark-box'
     - id: ark-guide
@@ -32,3 +39,13 @@
       name: 'ark-dsh/ark-planner'
     - id: ark-strategy
       name: 'ark-dsh/ark-strategy'
+    - id: ark-auto
+      name: 'ark-dsh/ark-auto'
+      config:
+        enabled: true
+        binary: ''                 # 留空沿用 ark-maa 探測到的 maa-cli
+        profile: ''                # 留空沿用 ark-maa.profile
+        clientType: ''             # 留空由 ark-core.server 推導（台服 → Txwy）
+        maxRuntimeMs: 1800000      # 30 分鐘；逾時終止整棵程序樹並熔斷
+        dryRun: false
+        dailyTasks: [StartUp, Recruit, Infrast, Mall]

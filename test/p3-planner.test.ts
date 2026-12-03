@@ -179,15 +179,17 @@ test('ark_next_stage：material 候選與已記錄交集為空 → 明確說明�
   }
 })
 
-test('ark_planner：原始碼不得再出現巢狀 ctx.tools.execute（白名單式掃描）', () => {
-  const file = join(import.meta.dirname, '..', 'src', 'ark-planner', 'index.ts')
-  const src = readFileSync(file, 'utf8')
-  // 只允許自身的 registerArkTool 註冊（那是 tool-helpers 的事）；planner 本體不得呼叫工具層
-  assert.ok(!/ctx\.tools\.execute\s*\(/.test(src), 'planner 不得使用 ctx.tools.execute')
-  assert.ok(!/\btools\.execute\s*\(/.test(src), 'planner 不得使用 tools.execute')
-  // 必須直接 import box 的核心實作
-  assert.match(src, /from '\.\.\/ark-box\/substitute\.ts'/)
-  assert.match(src, /findSubstitute\(/)
+test('ark_planner / ark_auto：原始碼不得再出現巢狀 ctx.tools.execute（白名單式掃描）', () => {
+  const root = join(import.meta.dirname, '..', 'src')
+  for (const rel of [['ark-planner', 'index.ts'], ['ark-auto', 'index.ts'], ['ark-auto', 'tasks.ts']]) {
+    const src = readFileSync(join(root, ...rel), 'utf8')
+    assert.ok(!/ctx\.tools\.execute\s*\(/.test(src), `${rel.join('/')} 不得使用 ctx.tools.execute`)
+    assert.ok(!/\btools\.execute\s*\(/.test(src), `${rel.join('/')} 不得使用 tools.execute`)
+  }
+  // planner 必須直接 import box 的核心實作（不是巢狀呼叫工具）
+  const planner = readFileSync(join(root, 'ark-planner', 'index.ts'), 'utf8')
+  assert.match(planner, /from '\.\.\/ark-box\/substitute\.ts'/)
+  assert.match(planner, /findSubstitute\(/)
 })
 
 test('ark_planner：tier 契約（configure/query）、參數校驗、未武裝可呼叫', async () => {

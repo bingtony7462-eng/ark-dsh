@@ -40,6 +40,29 @@ export interface ArkGuardConfig {
   stallTimeoutMs: number
   watchdogIntervalMs: number
   sensitiveTools: string[]
+  /** 信用商店是否允許購買（false = 只領取）。 */
+  allowCreditPurchase: boolean
+  /** 公招是否允許加急（false = 不加急）。 */
+  allowRecruitExpedite: boolean
+}
+
+/** 執行前複查失敗（ark-auto 等模組會 catch 這個錯誤並回報原因）。 */
+export class GuardDenied extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'GuardDenied'
+    this.code = code
+  }
+}
+
+export interface AuthorizeRequest {
+  run_id: string
+  tool: string
+  module: string
+  dry_run: boolean
+  medicine: number
+  stone: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -76,6 +99,8 @@ export class ArkGuard extends Service {
     stallTimeoutMs: z.number().default(10 * 60 * 1000).description('多久沒進展算卡住（毫秒）'),
     watchdogIntervalMs: z.number().default(5000).description('卡住看門狗檢查間隔（毫秒），0 = 關閉'),
     sensitiveTools: z.array(z.string()).default([]).description('額外的敏感工具名（公招加急/高星標籤已內建）'),
+    allowCreditPurchase: z.boolean().default(false).description('信用商店是否允許購買；false = 只領取'),
+    allowRecruitExpedite: z.boolean().default(false).description('公招是否允許加急；false = 不加急'),
   }) as unknown as z<ArkGuardConfig>
 
   readonly config: ArkGuardConfig
@@ -93,6 +118,8 @@ export class ArkGuard extends Service {
   private device: DeviceEvidence | null = null
   /** 帳本寫入失敗 → 之後不准再用理智藥（記不到帳就不准用）。 */
   private ledgerBroken = false
+  /** 允許「未武裝但 dryRun」的模組（ark-auto 的 dryRun 用；只影響 action/approval）。 */
+  private readonly dryRunModules = new Set<string>()
 
   constructor(ctx: Context, config: ArkGuardConfig) {
     super(ctx, 'arkGuard')
@@ -131,6 +158,63 @@ export class ArkGuard extends Service {
 
   get capabilities(): 'guarded' | 'query_only' { return this.armed ? 'guarded' : 'query_only' }
 
+  /** ark-auto 的 dryRun：未武裝時允許該模組的 action/approval 工具（只產生 argv，不 spawn）。 */
+  allowUnarmedDryRun(module: string): () => void {
+    this.dryRunModules.add(module)
+    return () => { this.dryRunModules.delete(module) }
+  }
+
+  /** 執行前複查（縱深防禦）：碎石、理智藥上限、武裝、熔斷。違反時拋 GuardDenied。 */
+  authorize(req: AuthorizeRequest): void {
+    if (req.stone > 0) throw new GuardDenied('stone', '紅線 1：碎石恆 0，沒有批准通道')
+    if (this.breaker.isOpen) throw new GuardDenied('breaker', this.circuitMessage(this.breaker.trip))
+    if (req.dry_run) return
+    if (!this.armed) throw new GuardDenied('not-armed', this.notArmedReason())
+    if (req.medicine > 0) {
+      if (this.ledgerBroken) throw new GuardDenied('medicine-ledger-broken', '理智藥帳本寫不進去，記不到帳就不准用')
+      const day = dayKey(new Date(), this.timezone())
+      const used = this.ledger.used(day)
+      if (used + req.medicine > this.config.medicineDailyLimit) {
+        throw new GuardDenied('medicine-limit', `紅線 4：今日已用 ${used} 支、這次要 ${req.medicine} 支，超過每日上限 ${this.config.medicineDailyLimit} 支`)
+      }
+    }
+  }
+
+  /** ark-auto 實際開跑前保留理智藥額度（記帳）。dryRun 不會呼叫。 */
+  reserveMedicine(runId: string, tool: string, amount: number): Record<string, unknown> {
+    if (!(amount > 0)) return { used_today: this.ledger.used(dayKey(new Date(), this.timezone())) }
+    const day = dayKey(new Date(), this.timezone())
+    try {
+      const used = this.ledger.commit(day, amount)
+      this.log('medicine_reserved', { run_id: runId, tool, day, amount })
+      return { day_key: day, used_today: used, remaining: Math.max(0, this.config.medicineDailyLimit - used) }
+    } catch (e) {
+      this.ledgerBroken = true
+      this.log('medicine_reserve_failed', { run_id: runId, tool, error: String(e) })
+      throw new GuardDenied('medicine-ledger-broken', `理智藥記帳失敗（${String(e)}）；記不到帳就不准用`)
+    }
+  }
+
+  /** ark-auto 的黑畫面/逾時/結果不明：強制熔斷並回狀態。 */
+  trip(runId: string, reason: string, evidence: Record<string, unknown>): Record<string, unknown> {
+    const code = reason === 'black-screen' ? 'abnormal_screen' : reason === 'timeout' || reason === 'stall' ? 'stall' : 'stage_failure'
+    const record = this.breaker.forceTrip(code, String(evidence.stage ?? 'ark-auto'), `ark-auto：${reason}`)
+    this.log('forced_trip', { run_id: runId, reason, code, evidence })
+    void this.onTrip(record, 'ark-auto')
+    return { ...record, reason, evidence }
+  }
+
+  /** 給 ark-auto 用的狀態快照（語意與 summary 相同）。 */
+  status(): Record<string, unknown> { return this.summary() }
+
+  /** 人工復位熔斷（程式內部 API；**沒有**暴露成 ark 工具，維持「工具面不得有 guard/授權類工具」）。 */
+  resetBreaker(runId: string, note: string): Record<string, unknown> {
+    const before = this.breaker.trip
+    this.breaker.reset()
+    this.log('breaker_reset', { run_id: runId, note, previous: before?.code ?? null })
+    return { reset: true, previous: before, note }
+  }
+
   /** 給指紋與啟動留痕用的設定快照（行為相關欄位，排序後穩定）。 */
   private configSnapshot(): Record<string, unknown> {
     return {
@@ -144,6 +228,8 @@ export class ArkGuard extends Service {
       stallTimeoutMs: this.config.stallTimeoutMs,
       watchdogIntervalMs: this.config.watchdogIntervalMs,
       sensitiveTools: [...this.config.sensitiveTools].sort(),
+      allowCreditPurchase: this.config.allowCreditPurchase === true,
+      allowRecruitExpedite: this.config.allowRecruitExpedite === true,
     }
   }
 
@@ -332,6 +418,11 @@ export class ArkGuard extends Service {
     }
 
     if (!this.armed) {
+      const source = declaration?.source
+      if (source && this.dryRunModules.has(source)) {
+        this.log('dry_run_unarmed_allow', { tool: name, module: source, stage })
+        return { kind: 'allow' }
+      }
       const message = `[ark-guard:not-armed] 已擋下：${this.notArmedReason()}`
       this.log('not_armed', { tool: name, stage, armed_requested: this.config.armed === true, approver_authorized: this.approverAuthorized })
       return { kind: 'deny', reason: message }
@@ -430,7 +521,7 @@ export class ArkGuard extends Service {
       })
       this.log('approval_granted', { tool: entry.tool, stage: entry.stage })
     }
-    if (entry.medicine > 0) {
+    if (entry.medicine > 0 && !entry.tool.startsWith('ark_auto_')) {
       const day = dayKey(now, this.timezone())
       try {
         this.ledger.commit(day, entry.medicine)
@@ -571,6 +662,14 @@ export class ArkGuard extends Service {
       sensitive_tools: [...DEFAULT_SENSITIVE_TOOLS, ...this.config.sensitiveTools],
     }
   }
+}
+
+/** approval 層的 ask 包裝（上游相容；目前沒有暴露 ark_guard_reset 工具，所以只會 passthrough）。 */
+export async function approvalGate(name: string, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> {
+  const decision = await next()
+  if (decision.kind !== 'allow') return decision
+  if (name === 'ark_guard_reset') return { kind: 'ask', reason: 'ark-guard：ark_guard_reset 需要人工批准' }
+  return decision
 }
 
 export const gatePlugin = {

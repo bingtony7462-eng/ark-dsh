@@ -61,6 +61,19 @@ export class CircuitBreaker {
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...thresholds }
   }
 
+  /** 人工復位（只給程式內部的 resetBreaker 用；沒有暴露成工具）。 */
+  reset(): void {
+    this.open = false
+    this.tripRecord = null
+    this.consecutiveFailures = 0
+    this.lastFailureStage = null
+    this.consecutiveAbnormalScreens = 0
+    this.lastScreenReason = null
+    this.attempts.clear()
+    this.lastOk.clear()
+    this.operation = null
+  }
+
   get isOpen(): boolean { return this.open }
   get trip(): TripRecord | null { return this.tripRecord }
   get activeStage(): string | null { return this.operation?.stage ?? null }
@@ -152,6 +165,16 @@ export class CircuitBreaker {
       limit: this.thresholds.stallTimeoutMs,
       consecutive: null,
       idle_ms: idle,
+    }, now)
+  }
+
+  /** 外部強制熔斷（ark-auto 的黑畫面/逾時/結果不明）。 */
+  forceTrip(code: TripCode, stage: string, step: string, now = Date.now()): TripRecord {
+    return this.latch(code, stage, step, {
+      attempts: this.attempts.get(stage) ?? null,
+      limit: null,
+      consecutive: this.consecutiveFailures,
+      idle_ms: null,
     }, now)
   }
 
