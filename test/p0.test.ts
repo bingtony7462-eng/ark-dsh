@@ -45,7 +45,8 @@ test('截圖判定：正常 / 全黑 / 解析度過低', () => {
 test('ark_status（模擬 ADB）：回報後端、連線、有效截圖；PlayCover 標明未測', { skip: skipShell }, async () => {
   process.env.FAKE_ADB_DEVICES = '127.0.0.1:16384\tdevice'
   process.env.FAKE_ADB_PNG = good
-  const b = await boot({ runtime: 'adb' })
+  // 紅線 2 情境：停用 ark-guard
+  const b = await boot({ runtime: 'adb', guard: false })
   const r = await b.call('ark_status')
   assert.equal(r.isError, false, JSON.stringify(r))
   const v = r.value as any
@@ -63,10 +64,10 @@ test('ark_status（模擬 ADB）：回報後端、連線、有效截圖；PlayCo
   assert.equal(v.maa.core_version, '6.16.8')
   assert.equal(v.maa.routes.infrast, 'maa run + task file')
   assert.equal(v.storage.sqlite, 'ok')
-  // 紅線 2：ark-guard 未實作/未載入 → 只能查詢
+  // 紅線 2：ark-guard 未載入 → 只能查詢
   assert.equal(v.guard_loaded, false)
   assert.equal(v.capabilities, 'query_only')
-  assert.equal(v.modules['ark-guard'].implemented, false)
+  assert.equal(v.modules['ark-guard'], undefined)
   assert.equal(v.modules['ark-strategy'].stage, 'P3')
   await b.dispose()
 })
@@ -123,8 +124,8 @@ test('找不到 maa 時回報 found=false', { skip: skipShell }, async () => {
   await b.dispose()
 })
 
-test('P0 工具面：只有唯讀與設定工具；無戰鬥/消費/點擊工具', async () => {
-  const b = await boot()
+test('P0 工具面（未載入 ark-guard）：只有唯讀與設定工具；無戰鬥/消費/點擊工具', async () => {
+  const b = await boot({ guard: false })
   const names = b.ctx.tools.schemas().map(s => s.name).sort()
   assert.deepEqual(names, ['ark_configure', 'ark_screenshot', 'ark_status', 'maa_probe'])
   for (const n of ['maa_fight', 'maa_copilot', 'device_tap', 'device_swipe', 'maa_daily']) {

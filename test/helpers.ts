@@ -15,6 +15,7 @@ import * as guide from '../src/ark-guide/index.ts'
 import * as copilot from '../src/ark-copilot/index.ts'
 import * as planner from '../src/ark-planner/index.ts'
 import * as strategy from '../src/ark-strategy/index.ts'
+import * as auto from '../src/ark-auto/index.ts'
 
 export const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 export const tick = () => new Promise(r => setTimeout(r, 30))
@@ -30,9 +31,9 @@ export function makePng(w: number, h: number, fill: (x: number, y: number) => [n
   return p
 }
 
-export interface Boot { ctx: Context; dataDir: string; call(name: string, args?: Record<string, unknown>): Promise<ToolExecutionResult>; dispose(): Promise<void> }
+export interface Boot { ctx: Context; dataDir: string; call(name: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<ToolExecutionResult>; dispose(): Promise<void> }
 
-export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win32' | 'unset'; server?: 'cn' | 'tw' | 'global' | 'jp' | 'unset'; dataDir?: string; maaBin?: string; profile?: string; device?: Record<string, unknown> } = {}): Promise<Boot> {
+export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win32' | 'unset'; server?: 'cn' | 'tw' | 'global' | 'jp' | 'unset'; dataDir?: string; maaBin?: string; profile?: string; device?: Record<string, unknown>; guard?: Record<string, unknown> | false; auto?: Record<string, unknown> | false } = {}): Promise<Boot> {
   const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'ark-data-'))
   const ctx = new Context()
   ctx.plugin(SystemPrompt)
@@ -41,13 +42,15 @@ export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win
     c.plugin(core, { server: opts.server ?? 'tw', runtime: opts.runtime ?? 'adb', dataDir } as never)
     c.plugin(device, (opts.device ?? { adb: { adbPath: join(FIX, 'fake-adb.sh'), serial: '127.0.0.1:16384' } }) as never)
     c.plugin(maa, { profile: opts.profile ?? 'default', binary: opts.maaBin ?? join(FIX, 'fake-maa.sh'), fallbackBinary: '/nonexistent/maa-cli' } as never)
-    for (const p of [guard, box, guide, copilot, planner, strategy]) c.plugin(p)
+    if (opts.guard !== false) c.plugin(guard, (opts.guard ?? {}) as never)
+    for (const p of [box, guide, copilot, planner, strategy]) c.plugin(p)
+    if (opts.auto) c.plugin(auto, opts.auto as never)
   } })
   await tick(); await tick()
   let n = 0
   return {
     ctx, dataDir,
-    call: (name, args = {}) => ctx.tools.execute({ callId: `t${n++}` as never, name, arguments: args, signal: new AbortController().signal }),
+    call: (name, args = {}, signal = new AbortController().signal) => ctx.tools.execute({ callId: `t${n++}` as never, name, arguments: args, signal }),
     dispose: async () => { fork.dispose(); await tick() },
   }
 }
