@@ -1,7 +1,7 @@
 /**
  * 所有工具共用的輸出轉換與工具宣告表（registerArkTool）。
  * 每個由 ark-dsh 註冊的工具都必須經過 registerArkTool 寫入宣告表（tier），
- * 讓 P1 的 ark-guard 可以依宣告表放行 query / configure 類唯讀工具，並對未宣告的 ark_/maa_/device_ 工具執行 fail-closed 攔截。
+ * ark-guard 依宣告表放行 query / configure，對 action 層套用武裝 / 熔斷 / 帳本門禁、對 approval 層回 ask，並對未宣告的 ark_/maa_/device_ 工具 fail-closed 攔截。
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';

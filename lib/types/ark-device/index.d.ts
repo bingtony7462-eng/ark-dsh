@@ -1,6 +1,6 @@
 /**
  * ark-device：裝置抽象、狀態與截圖（唯讀）。支援隨插即用自動偵測。
- * device_tap / device_swipe 依紅線 9 只處理突發彈窗，且需 ark-guard（P1）才開放，P0 不註冊。
+ * device_tap / device_swipe 依紅線 9 只處理突發彈窗；v1.1 仍不註冊，且 ark-guard 會直接拒絕同名工具。遊戲操作一律交給 maa-cli（ark-auto）。
  */
 import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';

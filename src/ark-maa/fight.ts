@@ -7,11 +7,48 @@ export interface FightRequest {
   medicine: number
   /** 選填：覆寫由 ark-core.server 推導的客戶端類型；必須與伺服器一致。 */
   clientType?: MaaClientType
+  /** 選填：連戰次數（maa-cli --series；-1 停用切換、0 自動最大、1~6 指定）。未給時不帶參數，維持 0.1.x 行為。 */
+  series?: number
+  /** 選填：達到指定掉落數量即停（maa-cli -D <item_id>=<count>）。 */
+  drops?: Record<string, number>
 }
 
 /** maa-cli 的 --client-type 可選值（maa-cli v0.7.8 `maa fight --help`）。 */
 export const MAA_CLIENT_TYPES = ['Official', 'Bilibili', 'Txwy', 'YoStarEN', 'YoStarJP', 'YoStarKR'] as const
 export type MaaClientType = typeof MAA_CLIENT_TYPES[number]
+
+/** maa-cli ClientType::server_report()：Fight 掉落回報的 server 值；台服無對應（None）。 */
+export function serverReport(clientType: MaaClientType): 'CN' | 'US' | 'JP' | 'KR' | null {
+  switch (clientType) {
+    case 'Official': case 'Bilibili': return 'CN'
+    case 'YoStarEN': return 'US'
+    case 'YoStarJP': return 'JP'
+    case 'YoStarKR': return 'KR'
+    default: return null
+  }
+}
+
+/** 純程式碼：檢查連戰與掉落參數。 */
+export function checkFightExtras(series: unknown, drops: unknown): { series?: number; drops?: Record<string, number> } {
+  const out: { series?: number; drops?: Record<string, number> } = {}
+  if (series !== undefined) {
+    if (!Number.isSafeInteger(series) || (series as number) < -1 || (series as number) > 6) throw new Error('series 必須是 -1~6 的整數')
+    out.series = series as number
+  }
+  if (drops !== undefined) {
+    if (!drops || typeof drops !== 'object' || Array.isArray(drops)) throw new Error('drops 必須是 { 物品ID: 數量 } 物件')
+    const entries = Object.entries(drops as Record<string, unknown>)
+    if (entries.length > 20) throw new Error('drops 最多 20 項')
+    const map: Record<string, number> = {}
+    for (const [id, n] of entries) {
+      if (!/^[A-Za-z0-9_]{1,32}$/.test(id)) throw new Error(`無效的物品 ID：${id}`)
+      if (!Number.isSafeInteger(n) || (n as number) < 1 || (n as number) > 2147483647) throw new Error(`無效的掉落數量：${id}`)
+      map[id] = n as number
+    }
+    if (entries.length) out.drops = map
+  }
+  return out
+}
 
 /** 每個伺服器允許的客戶端；第一個是預設值。unset 不推導。 */
 const SERVER_CLIENTS: Record<string, readonly MaaClientType[]> = {
@@ -58,5 +95,9 @@ export function fightArgv(input: FightRequest, address: string, profile: string,
     if (!Number.isSafeInteger(value) || value < min || value > 2147483647) throw new Error('無效的次數或理智藥數量')
   if (!address || /^-|[\s\0]/.test(address)) throw new Error('無效的 ADB 序號')
   if (!(MAA_CLIENT_TYPES as readonly string[]).includes(clientType)) throw new Error('無效的 --client-type')
-  return ['fight', input.stage, '--times', String(input.times), '--medicine', String(input.medicine), '--stone', '0', '--client-type', clientType, '-a', address, '-p', profile]
+  const extra = checkFightExtras(input.series, input.drops)
+  const opt: string[] = []
+  if (extra.series !== undefined) opt.push('--series', String(extra.series))
+  for (const [id, n] of Object.entries(extra.drops ?? {})) opt.push('-D', `${id}=${n}`)
+  return ['fight', input.stage, '--times', String(input.times), '--medicine', String(input.medicine), '--stone', '0', ...opt, '--client-type', clientType, '-a', address, '-p', profile]
 }

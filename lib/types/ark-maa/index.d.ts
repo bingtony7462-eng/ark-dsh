@@ -1,6 +1,6 @@
 /**
- * ark-maa：maa-cli 橋接。P0 只做「探測」：二進制位置（含本機常見安裝路徑免重開終端機自動找尋）、版本、子命令、目錄。
- * 會改變遊戲狀態的 maa_fight / maa_copilot / maa_daily 等需 ark-guard（P1）才註冊。
+ * ark-maa：maa-cli 橋接。只做「探測」與「參數建構」：二進制位置（含本機常見安裝路徑自動找尋）、版本、子命令、目錄、argv。
+ * 本模組不啟動任何 MAA 任務；實際執行由 ark-auto（v1.1，需 ark-guard）負責。
  */
 import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
@@ -51,6 +51,17 @@ export declare class ArkMaa extends Service {
      * 不執行作業，也不代表 guard 已批准；執行前須以 verifyPinnedCopilot 再核對雜湊。
      */
     buildCopilotArgs(input: CopilotRequest, signal: AbortSignal): Promise<CopilotPlan>;
+    /**
+     * 執行目標（唯讀）：探測 maa-cli、確認 MaaCore 與 profile 就緒、取得明確 ADB 位址。
+     * 供 ark-auto 在實際執行前使用；不啟動任務。
+     */
+    executionTarget(signal: AbortSignal, need: 'fight' | 'run' | 'startup', profileOverride?: string): Promise<{
+        binary: string;
+        address: string;
+        profile: string;
+        cli_version: string | null;
+        core_version: string | null;
+    }>;
     status(signal: AbortSignal): Promise<Record<string, unknown>>;
 }
 export declare const toolsPlugin: {
@@ -63,4 +74,5 @@ export declare const inject: string[];
 export declare const Config: z<ArkMaaConfig>;
 export declare function apply(ctx: Context, config: ArkMaaConfig): void;
 export { verifyPinnedCopilot, parseCopilotJson, type CopilotRequest, type CopilotPlan } from './copilot.ts';
-export { resolveClientType, MAA_CLIENT_TYPES, type MaaClientType } from './fight.ts';
+export { resolveClientType, serverReport, checkFightExtras, fightArgv, MAA_CLIENT_TYPES, type MaaClientType, type FightRequest } from './fight.ts';
+export { prepareCopilot } from './copilot.ts';
