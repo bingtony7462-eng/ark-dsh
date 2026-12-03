@@ -12,7 +12,7 @@ import { buildDailyTaskFile, parseSummary, validateCustomTaskFile } from '../src
 import type { CommandRunner, RunOutcome } from '../src/shared/runner.ts'
 import { jsonRender, openObject } from '../src/shared/tool-helpers.ts'
 
-const skipShell = process.platform === 'win32'
+// 全部測試跨平台（fixtures 是 Node .mjs，不依賴 bash/sh）；沒有 skip。
 const good = makePng(1920, 1080, (x, y) => [(x * 7) % 256, (y * 5) % 256, ((x + y) * 3) % 256])
 const black = makePng(1920, 1080, () => [0, 0, 0])
 
@@ -145,14 +145,15 @@ test('dryRun copilot：固定副本 + 雜湊；任務檔不吃理智藥', async 
 
 // ---------------------------------------------------------------- 紅線
 
-test('紅線 3：stone=1 一律拒絕（fight 與 daily），不 spawn', { skip: skipShell }, async t => {
+test('紅線 3：stone=1 一律拒絕（fight 與 daily），不 spawn', {}, async t => {
   const { b, calls } = await setup(t, { guard: armed })
-  const f = (await b.call('ark_auto_fight', { stage: '1-7', times: 1, stone: 1 })).value as any
-  assert.equal(f.ok, false)
-  assert.equal(f.reason, 'guard-denied')
-  assert.equal(f.code, 'stone')
-  const d = (await b.call('ark_auto_daily', { tasks: ['Fight'], fight: { stage: '1-7', times: 1, stone: 1 } })).value as any
-  assert.equal(d.code, 'stone')
+  // 我方 guard 在 pre-execute 就擋（比上游更早），所以是 isError + [ark-guard:stone]
+  const f = await b.call('ark_auto_fight', { stage: '1-7', times: 1, stone: 1 })
+  assert.equal(f.isError, true)
+  assert.match(JSON.stringify(f), /\[ark-guard:stone\]/)
+  const d = await b.call('ark_auto_daily', { tasks: ['Fight'], fight: { stage: '1-7', times: 1, stone: 1 } })
+  assert.equal(d.isError, true)
+  assert.match(JSON.stringify(d), /\[ark-guard:stone\]/)
   assert.equal(calls.length, 0)
 })
 
@@ -186,24 +187,29 @@ test('ark_auto_task：只讀 maa-tasks/ 內的 JSON，校驗後執行正規化�
   assert.equal(calls.length, 0)
 })
 
-test('紅線 4：理智藥超過單次 / 每日上限被拒；帳本累計', { skip: skipShell }, async t => {
+test('紅線 4：理智藥超過單次 / 每日上限被拒；帳本累計', {}, async t => {
   const { b, calls } = await setup(t, { guard: armed })
-  const over = (await b.call('ark_auto_fight', { stage: '1-7', times: 2, medicine: 3 })).value as any
-  assert.equal(over.code, 'medicine')
-  assert.match(over.error, /單次任務上限/)
+  // 單次上限 2：3 支由 ark-auto 的 guard.authorize() 拒絕（工具回傳 code medicine）
+  const over = await b.call('ark_auto_fight', { stage: '1-7', times: 2, medicine: 3 })
+  assert.equal(over.isError, false)
+  const overV = over.value as any
+  assert.equal(overV.ok, false)
+  assert.equal(overV.code, 'medicine')
+  assert.match(overV.error, /單次任務上限/)
   const ok = (await b.call('ark_auto_fight', { stage: '1-7', times: 2, medicine: 2 })).value as any
   assert.equal(ok.ok, true, JSON.stringify(ok))
   assert.equal(ok.fight.medicine_used, 2)
-  const day = (await b.call('ark_auto_fight', { stage: '1-7', times: 2, medicine: 2 })).value as any
-  assert.equal(day.code, 'medicine')
-  assert.match(day.error, /每日上限/)
+  // 每日上限 3：已用 2、再要 2 → 由我方 guard 的 pre-execute 直接擋（比 tool 更早）
+  const day = await b.call('ark_auto_fight', { stage: '1-7', times: 2, medicine: 2 })
+  assert.equal(day.isError, true)
+  assert.match(JSON.stringify(day), /\[ark-guard:medicine-limit\]/)
   assert.equal(calls.length, 1)
   const g = b.ctx.arkGuard.status() as any
   assert.equal(g.limits.medicine.used_today, 2)
   assert.equal(g.limits.medicine.remaining, 1)
 })
 
-test('結果真實性：Summary 有結算掉落 → settlement_seen；stars / goal_met 仍為 null', { skip: skipShell }, async t => {
+test('結果真實性：Summary 有結算掉落 → settlement_seen；stars / goal_met 仍為 null', {}, async t => {
   const { b } = await setup(t, { guard: armed })
   const v = (await b.call('ark_auto_fight', { stage: '1-7', times: 2, medicine: 2 })).value as any
   assert.equal(v.ok, true)
@@ -217,7 +223,7 @@ test('結果真實性：Summary 有結算掉落 → settlement_seen；stars / go
   assert.deepEqual(v.tasks, [{ name: 'Fight', status: 'Completed', duration_s: 65 }])
 })
 
-test('紅線 10：結束碼 0 但沒有 Summary → 結果不明、熔斷、後續拒絕，只有人工解除', { skip: skipShell }, async t => {
+test('紅線 10：結束碼 0 但沒有 Summary → 結果不明、熔斷、後續拒絕，只有人工解除', {}, async t => {
   const { b, calls } = await setup(t, { guard: armed, runner: async () => outcome({ stdout: 'some log only\n' }) })
   const v = (await b.call('ark_auto_daily')).value as any
   assert.equal(v.ok, false)
@@ -236,7 +242,7 @@ test('紅線 10：結束碼 0 但沒有 Summary → 結果不明、熔斷、後�
   assert.equal((await b.call('ark_auto_startup')).isError, false)
 })
 
-test('紅線 10：Summary 顯示用了碎石 / 任務 Error → 資源異常熔斷', { skip: skipShell }, async t => {
+test('紅線 10：Summary 顯示用了碎石 / 任務 Error → 資源異常熔斷', {}, async t => {
   const stone = 'Summary\n----------------------------------------\n[Fight] 10:00:00 - 10:00:30 (30s) Completed\nFight 1-7 1 times, used 1 stone\n'
   const { b } = await setup(t, { guard: armed, runner: async () => outcome({ stdout: stone }) })
   const v = (await b.call('ark_auto_fight', { stage: '1-7', times: 1 })).value as any
@@ -246,7 +252,7 @@ test('紅線 10：Summary 顯示用了碎石 / 任務 Error → 資源異常熔�
   assert.equal(v.breaker.tripped, true)
 })
 
-test('開跑前畫面全黑 → 熔斷，不 spawn', { skip: skipShell }, async t => {
+test('開跑前畫面全黑 → 熔斷，不 spawn', {}, async t => {
   const { b, calls } = await setup(t, { guard: armed, png: black })
   const v = (await b.call('ark_auto_startup')).value as any
   assert.equal(v.reason, 'black-screen')
@@ -254,7 +260,7 @@ test('開跑前畫面全黑 → 熔斷，不 spawn', { skip: skipShell }, async 
   assert.equal(calls.length, 0)
 })
 
-test('單一 inflight：背景執行中再呼叫 → already-running + pid；stop 會中止', { skip: skipShell }, async t => {
+test('單一 inflight：背景執行中再呼叫 → already-running + pid；stop 會中止', {}, async t => {
   let release!: () => void
   const gate = new Promise<void>(r => { release = r })
   const runner: CommandRunner = async (_b, _a, o) => {
@@ -289,7 +295,7 @@ async function waitDead(pid: number, ms = 5_000): Promise<boolean> {
   return !alive(pid)
 }
 
-test('超過 maxRuntimeMs → 終止整棵程序樹並回報 timeout（真實 spawn）', { skip: skipShell }, async t => {
+test('超過 maxRuntimeMs → 終止整棵程序樹並回報 timeout（真實 spawn）', {}, async t => {
   const { b, root } = await setup(t, { guard: armed, runner: null, maaBin: join(FIX, 'fake-maa-exec.mjs'), auto: { maxRuntimeMs: 800 } })
   const childFile = join(root, 'child.pid')
   process.env.FAKE_MAA_MODE = 'hang'
@@ -306,7 +312,7 @@ test('超過 maxRuntimeMs → 終止整棵程序樹並回報 timeout（真實 sp
   assert.equal(await waitDead(child), true, '子程序（sleep）必須一起被終止')
 })
 
-test('ark_auto_stop：中止背景任務，不留孤兒程序（真實 spawn）', { skip: skipShell }, async t => {
+test('ark_auto_stop：中止背景任務，不留孤兒程序（真實 spawn）', {}, async t => {
   const { b, root } = await setup(t, { guard: armed, runner: null, maaBin: join(FIX, 'fake-maa-exec.mjs') })
   const childFile = join(root, 'child.pid')
   process.env.FAKE_MAA_MODE = 'hang'
@@ -326,7 +332,7 @@ test('ark_auto_stop：中止背景任務，不留孤兒程序（真實 spawn）'
   assert.equal(await waitDead(child), true, '子程序必須結束（無孤兒）')
 })
 
-test('真實 spawn 完成：解析 fake maa 的 Summary', { skip: skipShell }, async t => {
+test('真實 spawn 完成：解析 fake maa 的 Summary', {}, async t => {
   const { b } = await setup(t, { guard: armed, runner: null, maaBin: join(FIX, 'fake-maa-exec.mjs') })
   process.env.FAKE_MAA_MODE = 'complete'
   t.after(() => { delete process.env.FAKE_MAA_MODE })

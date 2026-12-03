@@ -28,6 +28,8 @@ export interface ArkGuardConfig {
     enabled: boolean;
     armed: boolean;
     approver: string;
+    /** 單次任務最多可用的理智藥（0 = 不准用；與每日上限雙重限制）。 */
+    medicinePerTaskLimit: number;
     medicineDailyLimit: number;
     maxConsecutiveFailures: number;
     maxConsecutiveAbnormalScreens: number;

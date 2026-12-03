@@ -293,7 +293,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v1.1：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto，Windows / Node 24 實測）
 
-`npm test`：173 項 — 163 pass、0 fail、10 skip（`npm run typecheck` 綠；10 skip 是 Windows 上需要 shell 的舊案例）。
+`npm test`：173 項 — 173 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
 
 - `test/ark-auto.test.ts`（21 項）：dryRun 不 spawn、未武裝 deny、紅線（stone=1）、task 白名單/拒絕未知任務、Summary 解析（stars/goal 不臆測）、背景執行/停止/逾時、工具面 7 個 ark_auto_* 且不註冊 ark_guard_*。
 - `test/fight.test.ts`（3 項）與 `test/copilot.test.ts`（4 項）：client-type 推導/fail-fast、profile 預檢、copilot 任務檔+SHA-256 釘住。

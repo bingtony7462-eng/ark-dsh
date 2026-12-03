@@ -34,6 +34,7 @@
       config:
         armed: false            # 驗收前保持 false；武裝要同時填 approver=local-human（只認主人本人）
         approver: ''
+        medicinePerTaskLimit: 0
         medicineDailyLimit: 0   # 理智藥每日上限（支），0 = 不准用
         maxConsecutiveFailures: 3
         maxConsecutiveAbnormalScreens: 3
