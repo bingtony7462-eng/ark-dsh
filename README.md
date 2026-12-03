@@ -4,7 +4,7 @@
 
 ## ADB 戰鬥參數預檢（不執行遊戲）
 
-本機已有戰鬥插件的開發者：請以 `await ctx.arkMaa.buildFightArgs({ stage, times, medicine }, signal)` 取代舊的 `run fight --stage` 參數建構器。回傳格式為 `['fight', stage, '--times', …, '--medicine', …, '--stone', '0', '--client-type', 客戶端, '-a', 已連線序號, '-p', 設定的Profile]`。客戶端由 `server` 推導（`cn→Official`、`tw→Txwy`、`jp→YoStarJP`、`global→YoStarEN`），可用 `clientType` 覆寫但必須與伺服器一致；伺服器未設定時直接報錯。不帶 `--client-type` 時 maa-cli 只載入國服資源，台服繁中文字無法比對，戰鬥會在進編隊前失敗。profile 的 `[connection] config` 是 ADB 連線設定名，不是遊戲客戶端。`maa copilot`（v0.7.8）不接受 `--client-type`，所以作業改用 `await ctx.arkMaa.buildCopilotArgs({ file, sha256, formation, loopTimes }, signal)`：它會檢查作業是一般作業 JSON、核對 SHA-256、把副本固定到資料目錄的 `copilot/<sha256>.json`，再寫出 `maa-tasks/` 任務檔（頂層 `client_type` 依伺服器推導、`startup`/`closedown` 為 `false`、`use_sanity_potion` 為 `false`），回傳 `['run', 任務檔路徑, '-a', 序號, '-p', profile]`。執行前請以 `verifyPinnedCopilot(pinned_path, sha256)` 再核對一次。只接受本機絕對路徑的 `.json`，不接受 `maa://` 代碼（下載與預覽須在呼叫前完成）。此方法不是批准或執行入口；P0 不註冊戰鬥工具。呼叫端之後仍須執行帳號、門禁與資源上限檢查。
+本機已有戰鬥插件的開發者：請以 `await ctx.arkMaa.buildFightArgs({ stage, times, medicine }, signal)` 取代舊的 `run fight --stage` 參數建構器。回傳格式為 `['fight', stage, '--times', …, '--medicine', …, '--stone', '0', '--client-type', 客戶端, '-a', 已連線序號, '-p', 設定的Profile]`。客戶端由 `server` 推導（`cn→Official`、`tw→Txwy`、`jp→YoStarJP`、`global→YoStarEN`），可用 `clientType` 覆寫但必須與伺服器一致；伺服器未設定時直接報錯。不帶 `--client-type` 時 maa-cli 只載入國服資源，台服繁中文字無法比對，戰鬥會在進編隊前失敗。profile 的 `[connection] config` 是 ADB 連線設定名，不是遊戲客戶端。`maa copilot`（v0.7.8）不接受 `--client-type`，所以作業改用 `await ctx.arkMaa.buildCopilotArgs({ file, sha256, formation, loopTimes }, signal)`：它會檢查作業是一般作業 JSON、核對 SHA-256、把副本固定到資料目錄的 `copilot/<sha256>.json`，再寫出 `maa-tasks/` 任務檔（頂層 `client_type` 依伺服器推導、`startup`/`closedown` 為 `false`、`use_sanity_potion` 為 `false`），回傳 `['run', 任務檔路徑, '-a', 序號, '-p', profile]`。執行前請以 `verifyPinnedCopilot(pinned_path, sha256)` 再核對一次。只接受本機絕對路徑的 `.json`，不接受 `maa://` 代碼（下載與預覽須在呼叫前完成）。此方法不是批准或執行入口；實際執行請用 ark-auto（見下方）。呼叫端之後仍須執行帳號、門禁與資源上限檢查。
 
 只有明確選用 ADB 才會建立參數。`maa_probe.profile` 顯示指定 profile 的檔案位置或錯誤，不代表內容已驗證。若缺少檔案，請以執行 dsh 的同一 Windows 帳號跑 `maa-cli dir config`，再互動執行 `maa-cli init -n default -f toml`（如有自訂名稱，請替換 `default`；macOS 使用 `maa`），核對 ADB 與臺服設定。不要使用 `--force`，也不必為 Windows 原生視窗模式初始化 ADB。
 
@@ -28,18 +28,78 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 
 ---
 
-## 目前階段：P0 環境（程式碼已完成，等待實機驗收）
+## 目前階段：v1.1（P0 環境 + ark-guard 門禁 + ark-auto 日常；均尚未通過實機驗收）
 
 | 模組 | 階段 | 狀態 |
 |---|---|---|
 | ark-core | P0 | 設定、SQLite + JSONL 落地、run_id、`ark_status`、`ark_configure`（對話內免改檔設定） |
 | ark-device | P0 | PlayCover / ADB / Windows PC（win32）後端，支援 `auto` 自動偵測、連線探測、截圖、全黑/單色/低解析度判定 |
-| ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑（含 winget / Homebrew 目錄）、版本、MaaCore 是否就緒、實際子命令與路徑對照 |
-| ark-guard | P1 | 佔位（未載入 = 其他插件只能查詢） |
+| ark-maa | P0 | `maa_probe`：自動尋找本機安裝路徑、版本、MaaCore 是否就緒、子命令；argv / 任務檔建構 |
+| ark-guard | v1.1 | 武裝開關（人工）、碎石 0、理智藥單次/每日上限、信用購買與公招加急預設禁止、熔斷（人工批准才解除）、未宣告工具拒絕 |
+| ark-auto | v1.1 | MAA 日常一條龍：`ark_auto_daily / fight / copilot / startup / task / stop / status`，全部經 maa-cli 子程序 |
 | ark-box / ark-guide / ark-copilot / ark-planner | P2 | 佔位 |
 | ark-strategy | P3 | 佔位 |
 
-P0 只註冊四個安全工具：`ark_status`、`ark_configure`、`ark_screenshot`、`maa_probe`。沒有任何會戰鬥、消費或點擊遊戲畫面的工具。
+---
+
+## ark-auto：MAA 日常一條龍（v1.1）
+
+ark-auto 不點畫面、不用 `device_tap` / `device_swipe`；所有遊戲操作都交給 maa-cli 子程序。
+
+### 開始用之前（一定要由「人」做）
+
+1. 先確認 `ark_status` 能截到有效畫面、`maa_probe` 顯示 `core_ready: true`，並用 `ark_configure` 設成 `server: tw`、`runtime: adb`、`adb_serial: 127.0.0.1:16384`（MuMu）。
+2. 第一次建議在 profile 的 `cordis.patch.yml` 把 ark-auto 設成 `dryRun: true`，叫 AI 跑一次 `ark_auto_daily`，看回傳的 argv 與 `task_file` 內容。dryRun 不需要武裝、不啟動任何程序。
+3. 確認沒問題後，**由你自己**在設定檔把 ark-guard 改成 `armed: true`（沒有任何工具能改這個值），並把 ark-auto 的 `dryRun` 改回 `false`：
+
+```yaml
+- id: ark-guard
+  config:
+    armed: true
+    medicinePerTaskLimit: 0   # 要用理智藥才調高
+    medicineDailyLimit: 0
+- id: ark-auto
+  config:
+    dryRun: false
+```
+
+### 工具
+
+| 工具 | 層級 | 做什麼 |
+|---|---|---|
+| `ark_auto_status` | query | dryRun、正在跑的 run_id / pid、上次結果、ark-guard 狀態 |
+| `ark_auto_daily` | action | `maa run <任務檔>`；預設 StartUp / Recruit / Infrast / Mall，可加 Fight、Award |
+| `ark_auto_fight` | action | `maa fight <關卡> --times N --medicine M --stone 0 [--series S] [-D id=n] --client-type …` |
+| `ark_auto_copilot` | action | 已下載的本機作業 `.json` + SHA-256；固定副本後執行前再核對 |
+| `ark_auto_startup` | action | `maa startup <客戶端>` |
+| `ark_auto_task` | action | 資料目錄 `maa-tasks/` 內的自訂 JSON 任務檔；白名單校驗後執行正規化副本 |
+| `ark_auto_stop` | configure | 中止並終止整棵程序樹（熔斷時也能用） |
+| `ark_guard_status` | query | 武裝、熔斷、今日理智藥帳本 |
+| `ark_guard_reset` | approval | 解除熔斷，每次都要人工批准（ask） |
+
+執行類工具都可以加 `background: true` 立即回傳，之後用 `ark_auto_status` 看結果。同時只會跑一個任務，第二個會回 `already-running` 與 pid。
+
+### 固定的安全參數
+
+- **Fight**：`stone` 永遠 0（帶其他值直接拒絕）；理智藥受 `medicinePerTaskLimit` 與 `medicineDailyLimit`（04:00 換日，預留即算已用）限制；不上傳企鵝 / 一圖流。
+- **Recruit**：`select [4]`、`confirm [3,4]`、`times 4`、`expedite false`（需 `allowRecruitExpedite`）。
+- **Infrast**：`mode 0`、無人機 `_NotUse`、`replenish false`（不自動補源石碎片）。
+- **Mall**：只拜訪好友領信用，`shopping false`（MaaCore 預設是 true，所以一定寫明）；需 `allowCreditPurchase` 才購買，購買時仍排除加急許可等。
+- **Award**：`recruit false`（每日免費單抽屬抽卡），其他領取照做。
+- 不開放：Roguelike、Copilot（走 `ark_auto_copilot`）、SingleStep、Reclamation、條件分支（variants / strategy）、Infrast 自訂排班檔。
+
+### 結果怎麼判讀
+
+每次回傳都分開列 `run_kind`、`battle_result`、`stars` / `goal_met`、`auto_deploy_available`、`stop_reason` / `evidence`。
+
+- 只有 maa-cli 結束時印出的 Summary 算證據。Fight 任務 `Completed` 且有掉落紀錄 → `battle_result: settlement_seen`；其他一律 `unknown`。`stars` / `goal_met` 目前一律 `null`（MAA 沒有回報）。
+- **熔斷**（停止 → 截圖 → 在工具結果回報 → 等人工）：開跑前畫面全黑、逾時、非零結束、沒有 Summary、任務 Error / Unfinished / Stopped / Unstarted、Summary 顯示用了碎石、理智藥超過預留、手動 stop（結果不明）。熔斷後所有執行類工具被拒，只能由人檢查後用 `ark_guard_reset` 解除。
+- 沒有自動重試，也不會自動解鎖下一關。
+
+### 測試範圍
+
+- 單元測試（模擬）：dryRun 不 spawn（注入 CommandRunner）、stone=1 拒絕、理智藥超過單次/每日上限拒絕、超過 maxRuntimeMs 終止整棵程序樹、stop 後無孤兒程序、熔斷與解除、自訂任務檔白名單、Summary 解析。
+- 真實 maa-cli v0.7.8（Linux 沙盒，無模擬器）：產生的台服日常 / 自訂任務檔都能被 `maa run --dry-run` 解析，並載入 `Using global resource: txwy`；之後因沙盒沒有 MaaCore 而停止。**尚未在實機 MuMu + 台服跑過任何任務。**
 
 ---
 
@@ -123,7 +183,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 進階：單獨停用模組或手動覆寫設定
 
-安裝 `ark-dsh` bundle 後，九個插件（`ark-core`、`ark-device`、`ark-maa`、`ark-guard`、`ark-box`、`ark-guide`、`ark-copilot`、`ark-planner`、`ark-strategy`）各自擁有獨立 `id`。若你想在自己的 profile 裡停用某個插件（例如停用 `ark-strategy`），只需在 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 加上：
+安裝 `ark-dsh` bundle 後，十個插件（`ark-core`、`ark-device`、`ark-maa`、`ark-guard`、`ark-box`、`ark-guide`、`ark-copilot`、`ark-planner`、`ark-strategy`、`ark-auto`）各自擁有獨立 `id`。若你想在自己的 profile 裡停用某個插件（例如停用 `ark-strategy`），只需在 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 加上：
 
 ```yaml
 - id: ark-strategy
@@ -152,3 +212,23 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 8. maa-dsh-skill 預設基建 `replenish = true`（自動補貨源石碎片，會花資源）。依 v1.1 紅線 4，P1 預設會關掉，需授權才開。
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
+11. ark-auto v1.1 規格與既有規則的衝突（已依較嚴格者處理）：
+    - 開發規則 4「未通過驗收不得進入下一階段」：P0 尚未完成實機驗收，ark-auto 依使用者指示先行實作，但預設未武裝（`armed: false`），需人工開啟。
+    - 舊註解寫「maa_fight 等需 approval」；ark-auto 規格把執行類工具定為 action（不逐次 ask），改由武裝開關 + 帳本 + 熔斷門禁。
+    - 規格說「信用商店」：拆成領取（預設）與購買（需 `allowCreditPurchase`）；Award 的免費單抽視為抽卡，固定關閉。
+    - `ark_auto_stop` 宣告為 configure 而非 action，確保熔斷 / 未武裝時仍可停止。
+    - 手動 stop 也會熔斷（結果不明 → 等人工）。
+    - 作業以 job id 下載未實作（外部 API 需先寫探測腳本），`ark_auto_copilot` 只吃本機檔案 + SHA-256。
+    - Roguelike 不在日常白名單。
+    - 帳號不符熔斷尚未實作：maa-cli 不回報目前登入帳號。
+    - 「通知」目前只透過工具結果的 `notify` 欄位與稽核紀錄；dsh 沒有找到已驗證的推播 API。
+    - 規格提到的 `execute.ts`、`runMaaCommand`、`buildStartupArgs`、`clientTypeForServer`、`prepareCopilotRun`、版本 `0.1.2-p1` 在 0.1.5 上游都不存在，改用既有的 `resolveClientType`、`prepareCopilot`、`fightArgv`。
+    - 若同一個 dsh 同時裝了其他 `ark_*` / `device_*` 插件（例如本機 ark-dsh-v2），ark-guard 會因為它們不在本插件的宣告表而拒絕；請只保留一套。
+
+## 更新紀錄
+
+- **1.1.0**：新增 ark-guard 實作（武裝、碎石 0、理智藥帳本、熔斷、approval→ask、未宣告工具拒絕）與 ark-auto（daily / fight / copilot / startup / task / stop / status）；`maa fight` 參數支援 `--series` 與 `-D`；新增整棵程序樹終止的子程序執行器。
+- 0.1.5：copilot 改走 `maa run` 任務檔，頂層 `client_type` 讓台服載入 txwy 資源。
+- 0.1.4：fight 帶 `--client-type`。
+- 0.1.3：fight argv 與 profile 修正。
+- 0.1.2：dsh 回報的 4 個錯誤修正。
