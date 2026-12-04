@@ -41,6 +41,8 @@ export interface ArkGuardConfig {
     allowCreditPurchase: boolean;
     /** 公招是否允許加急（false = 不加急）。 */
     allowRecruitExpedite: boolean;
+    /** 允許自動批准的 approval 類工具名（預設空＝一律人工批准）。只在 armed 且 approver 合法時生效，且會寫稽核。 */
+    autoApproveTools: string[];
 }
 /** 執行前複查失敗（ark-auto 等模組會 catch 這個錯誤並回報原因）。 */
 export declare class GuardDenied extends Error {

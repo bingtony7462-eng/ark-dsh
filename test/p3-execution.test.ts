@@ -414,6 +414,34 @@ test('P3 client-type：fight/copilot 一定要帶（不帶會被當國服認）�
   }
 })
 
+test('P3 approval：autoApproveTools 白名單自動放行（僅 armed+approver 生效），預設仍是 ask', async () => {
+  const adb = capture()
+  DEVICE_INPUT_OVERRIDES.runner = adb.runner
+  try {
+    const auto = await boot({ runtime: 'adb', guard: { ...ARMED, autoApproveTools: ['device_tap'] } })
+    try {
+      const r = await auto.call('device_tap', { x: 100, y: 200 })
+      assert.equal(r.isError, false, failure(r))
+      assert.equal(adb.calls.length, 1, '自動放行後要真的送出座標')
+    } finally { await auto.dispose() }
+
+    const off = await boot({ runtime: 'adb', guard: ARMED })
+    try {
+      const r2 = await off.call('device_tap', { x: 1, y: 2 })
+      assert.equal(r2.isError, true, '預設 autoApproveTools 為空 → 仍要 ask')
+      assert.match(failure(r2), /\[ark-guard:approval\]/)
+    } finally { await off.dispose() }
+
+    const unarmed = await boot({ runtime: 'adb', guard: { autoApproveTools: ['device_tap'] } })
+    try {
+      const r3 = await unarmed.call('device_tap', { x: 1, y: 2 })
+      assert.equal(r3.isError, true, '未武裝時白名單不得放行')
+      assert.match(failure(r3), /not-armed|approval/)
+    } finally { await unarmed.dispose() }
+  } finally {
+    delete DEVICE_INPUT_OVERRIDES.runner
+  }
+})
 test('P3 tier 契約：action/approval 正確登記，AST 掃描仍只有 tool-helpers 直接註冊', async () => {
   const b = await boot({ runtime: 'adb', guard: {} })
   try {
