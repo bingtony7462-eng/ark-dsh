@@ -17,7 +17,8 @@ import type {} from '../ark-core/index.ts'
 import type {} from '../ark-device/index.ts'
 import { MAA_CLIENT_TYPES, fightArgv, prepareCopilot, resolveClientType, verifyPinnedCopilot, type MaaClientType } from '../ark-maa/index.ts'
 import { GuardDenied, type ArkGuard } from '../ark-guard/index.ts'
-import { defaultRunner, type CommandRunner, type RunOutcome } from '../shared/runner.ts'
+import { defaultRunner, killTreeNow, type CommandRunner, type RunOutcome } from '../shared/runner.ts'
+import { asJobRegistry, type JobOutcomeLike } from '../shared/jobs.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import {
   DAILY_TASK_TYPES, buildDailyTaskFile, fileMedicine, parseSummary, validateCustomTaskFile,
@@ -32,6 +33,7 @@ export interface ArkAutoConfig {
   maxRuntimeMs: number
   dryRun: boolean
   dailyTasks: string[]
+  background: boolean
 }
 
 export type RunKind = 'daily' | 'fight' | 'copilot' | 'startup' | 'task'
@@ -53,7 +55,12 @@ interface Plan {
   extra?: Record<string, unknown>
   /** 實際 spawn 前最後一次核對（例如作業雜湊）。 */
   verify?: () => void
+  /** 通過 ark-guard 授權後才寫出任務檔（被拒絕時不留檔案）。 */
+  write?: () => void
 }
+
+/** 背景執行時呼叫端的身分，用來把工作登記到 DSH ctx.jobs。 */
+export interface CallerInfo { owner?: string; callId?: string; rootCallId?: string }
 
 interface Inflight {
   run_id: string
@@ -63,9 +70,20 @@ interface Inflight {
   started_at: string
   controller: AbortController
   done: Promise<Record<string, unknown>> | null
+  job_id?: string
 }
 
 const TAIL_CHARS = 4_000
+
+/** 給背景工作完成通知用的精簡結果（完整結果仍在 ark_auto_status 的 last_result）。 */
+function jobSummary(r: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ok: r.ok, run_id: r.run_id, run_kind: r.run_kind, stop_reason: r.stop_reason, reasons: r.reasons,
+    battle_result: r.battle_result, stars: r.stars, goal_met: r.goal_met, tasks: r.tasks, fight: r.fight,
+    breaker: r.breaker ? { tripped: true } : null, notify: r.notify ?? null,
+    note: r.note,
+  }
+}
 
 function tail(s: string, n: number): string { return s.length > n ? s.slice(s.length - n) : s }
 
@@ -92,6 +110,7 @@ export class ArkAuto extends Service {
     maxRuntimeMs: z.natural().min(100).default(30 * 60 * 1000).description('單次任務最長執行時間；逾時終止整棵程序樹並熔斷'),
     dryRun: z.boolean().default(false).description('只產生 argv 與任務檔，不啟動任何程序'),
     dailyTasks: z.array(z.union([...DAILY_TASK_TYPES])).default(['StartUp', 'Recruit', 'Infrast', 'Mall']).description('ark_auto_daily 預設任務'),
+    background: z.boolean().default(true).description('工具未指定 background 時是否背景執行（DSH 有 ctx.jobs 時，完成會自動通知 agent）'),
   }) as unknown as z<ArkAutoConfig>
 
   readonly config: ArkAutoConfig
@@ -101,6 +120,31 @@ export class ArkAuto extends Service {
   constructor(ctx: Context, config: ArkAutoConfig) {
     super(ctx, 'arkAuto')
     this.config = config
+    // 插件卸載、熱重載或 dsh 正常結束時，必須停掉仍在跑的 maa-cli，避免孤兒程序繼續操作遊戲。
+    ctx.effect(() => {
+      const onExit = () => { this.killInflightNow('process-exit') }
+      process.on('exit', onExit)
+      return () => {
+        process.off('exit', onExit)
+        this.killInflightNow('plugin-dispose')
+      }
+    })
+  }
+
+  /**
+   * 同步終止目前的 maa-cli 程序樹，並盡力熔斷（結果不明）。只在卸載 / 結束時呼叫：
+   * 之後可能沒有事件迴圈，所以不等寬限期、不截圖。
+   */
+  private killInflightNow(cause: 'plugin-dispose' | 'process-exit'): void {
+    const cur = this.inflight
+    if (!cur) return
+    cur.controller.abort()
+    let killed = false
+    if (cur.pid !== null) killed = killTreeNow(cur.pid)
+    try {
+      this.guard.trip(cur.run_id, 'host-shutdown', { cause, pid: cur.pid, killed_tree: killed, tool: cur.tool })
+    } catch { /* guard 可能已先卸載；下次啟動時 last_result 仍為未完成 */ }
+    try { this.ctx.ark.store.log(cur.run_id, 'ark-auto', 'shutdown-kill', { cause, pid: cur.pid, killed_tree: killed }) } catch { /* store 可能已關閉 */ }
   }
 
   private get guard(): ArkGuard { return this.ctx.arkGuard }
@@ -120,11 +164,14 @@ export class ArkAuto extends Service {
     return dir
   }
 
-  /** maa run 會替路徑補副檔名，所以檔名本身不可有點號；回傳不含副檔名的絕對路徑。 */
-  private writeTaskFile(prefix: string, file: TaskFile): { base: string; path: string } {
+  /**
+   * maa run 會替路徑補副檔名，所以檔名本身不可有點號；回傳不含副檔名的絕對路徑。
+   * 只決定路徑，不寫檔；write() 要在 ark-guard 授權之後才呼叫。
+   */
+  private taskFilePath(prefix: string, file: TaskFile): { base: string; path: string; write: () => void } {
     const base = join(this.taskDir(), `${prefix}-${stamp()}-${randomBytes(3).toString('hex')}`)
-    writeAtomic(`${base}.json`, JSON.stringify(file, null, 2))
-    return { base, path: `${base}.json` }
+    const path = `${base}.json`
+    return { base, path, write: () => writeAtomic(path, JSON.stringify(file, null, 2)) }
   }
 
   private dryTarget(): Target {
@@ -150,13 +197,14 @@ export class ArkAuto extends Service {
     if (!Array.isArray(types) || !types.every(t => typeof t === 'string')) throw new Error('tasks 必須是字串陣列')
     const fight = args.fight === undefined ? undefined : this.fightSpec(args.fight)
     const file = buildDailyTaskFile(types as string[], this.clientType(), this.policy(), fight)
-    const { base, path } = this.writeTaskFile('daily', file)
+    const { base, path, write } = this.taskFilePath('daily', file)
     return {
       argv: ['run', base, '-a', target.address, '-p', target.profile],
       medicine: fileMedicine(file),
       stone: (args.fight as { stone?: unknown } | undefined)?.stone,
       task_file: path, task: file, fight: fight ?? null,
       battle: file.tasks.some(t => t.type === 'Fight'),
+      write,
     }
   }
 
@@ -210,12 +258,13 @@ export class ArkAuto extends Service {
     try { doc = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')) } catch { throw new Error('任務檔不是有效的 JSON（只接受 JSON；TOML / YAML 不開放）') }
     const file = validateCustomTaskFile(doc, this.clientType(), this.policy())
     const sha = createHash('sha256').update(buf).digest('hex')
-    const { base, path } = this.writeTaskFile(`custom-${sha.slice(0, 12)}`, file)
+    const { base, path, write } = this.taskFilePath(`custom-${sha.slice(0, 12)}`, file)
     return {
       argv: ['run', base, '-a', target.address, '-p', target.profile],
       medicine: fileMedicine(file), task_file: path, task: file, fight: null,
       battle: file.tasks.some(t => t.type === 'Fight'),
       extra: { source: { path: src, sha256: sha } },
+      write,
     }
   }
 
@@ -233,14 +282,15 @@ export class ArkAuto extends Service {
       max_runtime_ms: this.config.maxRuntimeMs,
       daily_tasks: this.config.dailyTasks,
       running: this.inflight
-        ? { run_id: this.inflight.run_id, run_kind: this.inflight.kind, tool: this.inflight.tool, pid: this.inflight.pid, started_at: this.inflight.started_at }
+        ? { run_id: this.inflight.run_id, run_kind: this.inflight.kind, tool: this.inflight.tool, pid: this.inflight.pid, started_at: this.inflight.started_at, job_id: this.inflight.job_id ?? null }
         : null,
       last_result: this.last,
       guard: this.guard.status(),
     }
   }
 
-  async launch(tool: string, kind: RunKind, need: 'fight' | 'run' | 'startup', callSignal: AbortSignal, background: boolean, build: (t: Target) => Plan): Promise<Record<string, unknown>> {
+  async launch(tool: string, kind: RunKind, need: 'fight' | 'run' | 'startup', callSignal: AbortSignal, backgroundArg: boolean | undefined, build: (t: Target) => Plan, caller: CallerInfo = {}): Promise<Record<string, unknown>> {
+    const background = backgroundArg ?? this.config.background
     if (this.inflight) {
       return { ok: false, reason: 'already-running', pid: this.inflight.pid, run_id: this.inflight.run_id, run_kind: this.inflight.kind }
     }
@@ -254,6 +304,7 @@ export class ArkAuto extends Service {
       const target = dry ? this.dryTarget() : await this.realTarget(signal, need)
       const plan = build(target)
       this.guard.authorize({ run_id: runId, tool, module: 'ark-auto', dry_run: dry, medicine: plan.medicine, stone: plan.stone })
+      plan.write?.()
       const base = {
         run_id: runId, run_kind: kind, binary: target.binary, argv: plan.argv, task_file: plan.task_file,
         medicine_requested: plan.medicine, ...(plan.extra ?? {}),
@@ -281,7 +332,13 @@ export class ArkAuto extends Service {
       handedOff = true
       if (background) {
         void done.catch(() => undefined)
-        return { ok: true, started: true, background: true, ...base, note: '背景執行中；以 ark_auto_status 查看結果，ark_auto_stop 中止' }
+        const job = this.registerJob(inflight, tool, done, caller)
+        return {
+          ok: true, started: true, background: true, ...base, job,
+          note: job.registered
+            ? `已登記為 DSH 背景工作 ${job.job_id}：完成時會自動通知；ark_auto_stop 或 job_kill 可中止`
+            : '背景執行中；以 ark_auto_status 查看結果，ark_auto_stop 中止',
+        }
       }
       const onAbort = () => inflight.controller.abort()
       callSignal.addEventListener('abort', onAbort, { once: true })
@@ -291,6 +348,41 @@ export class ArkAuto extends Service {
       return { ok: false, reason: 'preflight-failed', error: (e as Error).message, run_id: runId, run_kind: kind }
     } finally {
       if (!handedOff && this.inflight === inflight) this.inflight = null
+    }
+  }
+
+  /**
+   * 把已啟動的背景任務登記到 DSH ctx.jobs（有的話）。登記失敗不影響任務本身，
+   * 只是退回 ark_auto_status 輪詢。cancel 走同一個 AbortController，與 ark_auto_stop 等價。
+   */
+  private registerJob(inflight: Inflight, tool: string, done: Promise<Record<string, unknown>>, caller: CallerInfo): Record<string, unknown> {
+    const jobs = asJobRegistry(this.ctx.reflect.get('jobs'))
+    if (!jobs) return { registered: false, reason: 'ctx.jobs 不可用（舊版 DSH 或未載入 dsh-jobs）' }
+    if (!caller.owner) return { registered: false, reason: '呼叫端沒有 agent session，無法指定工作擁有者' }
+    try {
+      const id = jobs.start({
+        kind: 'ark-auto',
+        label: `${tool} ${inflight.run_id}`,
+        owner: caller.owner,
+        ...(caller.callId ? { toolCall: { callId: caller.callId, rootCallId: caller.rootCallId ?? caller.callId } } : {}),
+        outputLimitBytes: 16 * 1024,
+        run: job => {
+          job.updateProgress(`maa-cli 執行中（run_id ${inflight.run_id}）`)
+          return {
+            cancel: () => { inflight.controller.abort() },
+            done: done.then((r): JobOutcomeLike => ({
+              status: r.stop_reason === 'stopped' ? 'killed' : 'completed',
+              detail: `stop_reason: ${String(r.stop_reason)}；battle_result: ${String(r.battle_result)}`,
+              ...(typeof (r.exit as { code?: unknown } | undefined)?.code === 'number' ? { exitCode: (r.exit as { code: number }).code } : {}),
+              result: JSON.stringify(jobSummary(r)),
+            }), (e: unknown): JobOutcomeLike => ({ status: 'failed', detail: (e as Error)?.message ?? String(e) })),
+          }
+        },
+      })
+      inflight.job_id = id
+      return { registered: true, job_id: id }
+    } catch (e) {
+      return { registered: false, reason: `ctx.jobs.start 失敗：${(e as Error).message}` }
     }
   }
 
@@ -400,7 +492,18 @@ export class ArkAuto extends Service {
 
 }
 
-const bg = { type: 'boolean', description: 'true：背景執行並立即回傳；以 ark_auto_status 查看結果' } as const
+const bg = { type: 'boolean', description: '背景執行並立即回傳（預設依設定 background=true）。DSH 有 ctx.jobs 時完成會自動通知；否則以 ark_auto_status 查看' } as const
+
+/** 從工具呼叫取出 agent session 與 callId，用於登記 DSH 背景工作。 */
+function callerOf(exec: { agent?: { id?: unknown }; callId?: unknown; rootCallId?: unknown }): CallerInfo {
+  return {
+    ...(typeof exec.agent?.id === 'string' ? { owner: exec.agent.id } : {}),
+    ...(typeof exec.callId === 'string' ? { callId: exec.callId } : {}),
+    ...(typeof exec.rootCallId === 'string' ? { rootCallId: exec.rootCallId } : {}),
+  }
+}
+
+function bgArg(v: unknown): boolean | undefined { return typeof v === 'boolean' ? v : undefined }
 
 export const toolsPlugin = {
   name: 'ark-auto-tools',
@@ -434,7 +537,7 @@ export const toolsPlugin = {
       },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
-        return asJson(await auto().launch('ark_auto_daily', 'daily', 'run', exec.signal, args.background === true, t => auto().planDaily(t, args as Record<string, unknown>)))
+        return asJson(await auto().launch('ark_auto_daily', 'daily', 'run', exec.signal, bgArg(args.background), t => auto().planDaily(t, args as Record<string, unknown>), callerOf(exec as never)))
       },
     })))
 
@@ -453,7 +556,7 @@ export const toolsPlugin = {
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
         const { background, ...rest } = args as Record<string, unknown>
-        return asJson(await auto().launch('ark_auto_fight', 'fight', 'fight', exec.signal, background === true, t => auto().planFight(t, rest)))
+        return asJson(await auto().launch('ark_auto_fight', 'fight', 'fight', exec.signal, bgArg(background), t => auto().planFight(t, rest), callerOf(exec as never)))
       },
     })))
 
@@ -469,7 +572,7 @@ export const toolsPlugin = {
       },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
-        return asJson(await auto().launch('ark_auto_copilot', 'copilot', 'run', exec.signal, args.background === true, t => auto().planCopilot(t, args as Record<string, unknown>)))
+        return asJson(await auto().launch('ark_auto_copilot', 'copilot', 'run', exec.signal, bgArg(args.background), t => auto().planCopilot(t, args as Record<string, unknown>), callerOf(exec as never)))
       },
     })))
 
@@ -479,7 +582,7 @@ export const toolsPlugin = {
       parameters: { background: bg },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
-        return asJson(await auto().launch('ark_auto_startup', 'startup', 'startup', exec.signal, args.background === true, t => auto().planStartup(t)))
+        return asJson(await auto().launch('ark_auto_startup', 'startup', 'startup', exec.signal, bgArg(args.background), t => auto().planStartup(t), callerOf(exec as never)))
       },
     })))
 
@@ -492,7 +595,7 @@ export const toolsPlugin = {
       },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
-        return asJson(await auto().launch('ark_auto_task', 'task', 'run', exec.signal, args.background === true, t => auto().planCustom(t, args as Record<string, unknown>)))
+        return asJson(await auto().launch('ark_auto_task', 'task', 'run', exec.signal, bgArg(args.background), t => auto().planCustom(t, args as Record<string, unknown>), callerOf(exec as never)))
       },
     })))
 

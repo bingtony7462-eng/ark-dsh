@@ -77,7 +77,13 @@ ark-auto 不點畫面、不用 `device_tap` / `device_swipe`；所有遊戲操�
 | `ark_guard_status` | query | 武裝、熔斷、今日理智藥帳本 |
 | `ark_guard_reset` | approval | 解除熔斷，每次都要人工批准（ask） |
 
-執行類工具都可以加 `background: true` 立即回傳，之後用 `ark_auto_status` 看結果。同時只會跑一個任務，第二個會回 `already-running` 與 pid。
+執行類工具預設背景執行（設定 `ark-auto.background`，預設 `true`），呼叫會立即回傳 `run_id`，不會把整輪對話卡住最長 30 分鐘：
+
+- DSH 有背景工作服務（`ctx.jobs`，0.2.x 起）時，任務會登記成 `ark-auto-…` 背景工作，完成時 DSH 會自動通知 agent，不用輪詢；也可以用 `job_kill` 或 `ark_auto_stop` 中止。
+- 沒有 `ctx.jobs`（舊版 DSH）時退回輪詢：用 `ark_auto_status` 看結果。
+- 單次呼叫可加 `background: false` 改成前景等待。
+
+同時只會跑一個任務，第二個會回 `already-running` 與 pid。插件卸載、熱重載或 dsh 正常結束時，會立即終止仍在跑的 maa-cli 整棵程序樹並熔斷（結果不明），不會留下繼續操作遊戲的孤兒程序。dsh 被強制結束（工作管理員結束、當機）時無法攔截，請在下次開始前確認模擬器畫面。
 
 ### 固定的安全參數
 
@@ -227,6 +233,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 更新紀錄
 
+- **1.1.1**：修正插件卸載 / dsh 結束時 maa-cli 不會停止的問題（孤兒程序）；執行類工具改為預設背景執行，並在 DSH 提供 `ctx.jobs` 時登記為背景工作（完成自動通知）；任務檔改為通過 ark-guard 授權後才寫出；新增跨平台程序樹終止測試與 GitHub Actions CI（ubuntu / macOS / Windows）。
 - **1.1.0**：新增 ark-guard 實作（武裝、碎石 0、理智藥帳本、熔斷、approval→ask、未宣告工具拒絕）與 ark-auto（daily / fight / copilot / startup / task / stop / status）；`maa fight` 參數支援 `--series` 與 `-D`；新增整棵程序樹終止的子程序執行器。
 - 0.1.5：copilot 改走 `maa run` 任務檔，頂層 `client_type` 讓台服載入 txwy 資源。
 - 0.1.4：fight 帶 `--client-type`。
