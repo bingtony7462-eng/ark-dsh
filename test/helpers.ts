@@ -99,7 +99,7 @@ export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win
     c.plugin(maa, { profile: opts.profile ?? 'default', binary: opts.maaBin ?? join(FIX, 'fake-maa.mjs'), fallbackBinary: '/nonexistent/maa-cli' } as never)
     if (opts.guard !== false) c.plugin(guard, (opts.guard ?? {}) as never)
     for (const p of [box, guide, copilot, planner, strategy]) c.plugin(p)
-    if (opts.auto !== false) c.plugin(auto, (opts.auto && typeof opts.auto === 'object' ? opts.auto : {}) as never)
+    if (opts.auto !== false) c.plugin(auto, { background: false, ...(opts.auto && typeof opts.auto === 'object' ? opts.auto : {}) } as never)
   } })
   await tick(); await tick()
   let n = 0

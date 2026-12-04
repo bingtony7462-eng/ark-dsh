@@ -70,6 +70,14 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
   結構化 JSONL（ark-dsh 自己的日誌）是實測過的格式，MAA 原始 log 的文字規則屬 best-effort（報告會標明）。
 - **guide_import**：與 box_import 對稱；整批驗證、壞資料整批拒絕、不半套寫入，寫入 `dataDir/guides/`。
 
+執行類工具預設背景執行（設定 `ark-auto.background`，預設 `true`），呼叫會立即回傳 `run_id`，不會把整輪對話卡住最長 30 分鐘：
+
+- DSH 有背景工作服務（`ctx.jobs`，0.2.x 起）時，任務會登記成 `ark-auto-…` 背景工作，完成時 DSH 會自動通知 agent，不用輪詢；也可以用 `job_kill` 或 `ark_auto_stop` 中止。
+- 沒有 `ctx.jobs`（舊版 DSH）時退回輪詢：用 `ark_auto_status` 看結果。
+- 單次呼叫可加 `background: false` 改成前景等待。
+
+同時只會跑一個任務，第二個會回 `already-running` 與 pid。插件卸載、熱重載或 dsh 正常結束時，會立即終止仍在跑的 maa-cli 整棵程序樹並熔斷（結果不明），不會留下繼續操作遊戲的孤兒程序。dsh 被強制結束（工作管理員結束、當機）時無法攔截，請在下次開始前確認模擬器畫面。
+
 ### L2 遠端作業檢索（`guide_search_remote`）：先探測，再實作
 
 探測紀錄（2026-11-24，實際請求與回應樣本）見 [`docs/copilot-search-probe.md`](docs/copilot-search-probe.md)。
@@ -293,7 +301,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v1.1：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto，Windows / Node 24 實測）
 
-`npm test`：173 項 — 173 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
+`npm test`：183 項 — 183 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
 
 - `test/ark-auto.test.ts`（21 項）：dryRun 不 spawn、未武裝 deny、紅線（stone=1）、task 白名單/拒絕未知任務、Summary 解析（stars/goal 不臆測）、背景執行/停止/逾時、工具面 7 個 ark_auto_* 且不註冊 ark_guard_*。
 - `test/fight.test.ts`（3 項）與 `test/copilot.test.ts`（4 項）：client-type 推導/fail-fast、profile 預檢、copilot 任務檔+SHA-256 釘住。
@@ -320,5 +328,6 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 更新紀錄
 
-- **1.1.0**：合併上游 eat/ark-auto-v1.1（ark-auto 7 工具、shared/runner、ark-guard GuardDenied/uthorize/停止與流水線），保留本地 maa_fight/maa_copilot/maa_startup/device_tap/device_swipe 與 client-type/optional stage/series/drops/dry_run/prts://；工具共 29 個。
+- **1.1.1**：修正插件卸載 / dsh 結束時 maa-cli 不會停止的問題（孤兒程序）；執行類工具改為預設背景執行，並在 DSH 提供 `ctx.jobs` 時登記為背景工作（完成自動通知）；任務檔改為通過 ark-guard 授權後才寫出；新增跨平台程序樹終止測試與 GitHub Actions CI（ubuntu / macOS / Windows）。
+- **1.1.0**：合併上游 feat/ark-auto-v1.1（ark-auto 7 工具、shared/runner、ark-guard GuardDenied/authorize/停止與流水線），保留本地 maa_fight/maa_copilot/maa_startup/device_tap/device_swipe 與 client-type/optional stage/series/drops/dry_run/prts://；工具共 29 個。
 - 1.0.0：ark-planner Phase C、L3 guide_fetch_bili、材料刷取效率、L2 遠端作業檢索。

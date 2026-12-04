@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { Service, type Context } from '@deepseek-ai/cordis'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -391,4 +392,113 @@ test('parseSummary：maa-cli v0.7.8 格式', () => {
   assert.equal(parseSummary('no summary here').found, false)
   const u = parseSummary('Summary\n----------------------------------------\n[Mall] Unstarted\n')
   assert.deepEqual(u.tasks.map(t => t.status), ['Unstarted'])
+})
+
+// ---------------------------------------------------------------- v1.1.1：生命週期與背景工作
+
+test('插件卸載時終止仍在跑的 maa-cli（無孤兒程序，真實 spawn）', async t => {
+  const { b, root } = await setup(t, { guard: armed, runner: null, maaBin: join(FIX, 'fake-maa-exec.mjs') })
+  const childFile = join(root, 'child.pid')
+  process.env.FAKE_MAA_MODE = 'hang'
+  process.env.FAKE_MAA_CHILD = childFile
+  t.after(() => { delete process.env.FAKE_MAA_MODE; delete process.env.FAKE_MAA_CHILD })
+  const start = (await b.call('ark_auto_daily', { background: true })).value as any
+  assert.equal(start.started, true, JSON.stringify(start))
+  for (let i = 0; i < 50 && !existsSync(childFile); i++) await new Promise(r => setTimeout(r, 50))
+  const pid = ((b.ctx.arkAuto.status() as any).running.pid) as number
+  const child = Number(readFileSync(childFile, 'utf8').trim())
+  assert.ok(alive(pid) && alive(child))
+  await b.dispose()
+  assert.equal(await waitDead(pid), true, '卸載後 maa 程序必須結束')
+  assert.equal(await waitDead(child), true, '卸載後子程序必須結束')
+})
+
+test('ark-guard 拒絕時不寫出任務檔', async t => {
+  const { b, calls } = await setup(t, { guard: armed })
+  // 我方 guard 在 pre-execute 就擋（medicine 9 > 每日上限 3），所以是 isError；重點是「沒有 spawn、沒有任務檔」
+  const v = await b.call('ark_auto_daily', { tasks: ['Fight'], fight: { stage: '1-7', times: 1, medicine: 9 } })
+  assert.equal(v.isError, true, JSON.stringify(v))
+  assert.match(JSON.stringify(v), /\[ark-guard:medicine-limit\]/)
+  assert.equal(calls.length, 0)
+  const dir = join(b.dataDir, 'maa-tasks')
+  const left = existsSync(dir) ? readdirSync(dir).filter(f => f.startsWith('daily-')) : []
+  assert.deepEqual(left, [], '被拒絕的任務不應留下任務檔')
+})
+
+const SUMMARY_PLAIN = ['Summary', '----------------------------------------', '[StartUp] 10:00:00 - 10:00:30 (30s) Completed', ''].join('\n')
+const plain: CommandRunner = async () => outcome({ stdout: SUMMARY_PLAIN })
+
+class FakeJobs extends Service {
+  specs: any[] = []
+  hooks: any[] = []
+  fail = false
+  constructor(ctx: Context) { super(ctx, 'jobs') }
+  start(spec: any): string {
+    if (this.fail) throw new Error('no job controller')
+    const id = `ark-auto-${this.specs.length.toString(16).padStart(16, '0')}`
+    const progress: string[] = []
+    this.specs.push(spec)
+    this.hooks.push({ progress, ...spec.run({ id, append() {}, updateProgress: (l: string) => progress.push(l) }) })
+    return id
+  }
+}
+
+async function callAs(b: Boot, name: string, args: Record<string, unknown>, agentId?: string) {
+  return (await b.ctx.tools.execute({ callId: 'c-jobs' as never, name, arguments: args, signal: new AbortController().signal, ...(agentId ? { agent: { id: agentId } } : {}) } as never)).value as any
+}
+
+test('背景執行預設開啟，並登記為 DSH ctx.jobs 背景工作；完成時回報精簡結果', async t => {
+  const { b } = await setup(t, { guard: armed, auto: { background: true }, runner: plain })
+  b.ctx.plugin(FakeJobs)
+  await new Promise(r => setTimeout(r, 10))
+  const v = await callAs(b, 'ark_auto_daily', {}, 'session-1')
+  assert.equal(v.started, true, JSON.stringify(v))
+  assert.equal(v.background, true)
+  assert.equal(v.job.registered, true, JSON.stringify(v.job))
+  const jobs = b.ctx.reflect.get('jobs') as unknown as FakeJobs
+  assert.equal(jobs.specs[0].owner, 'session-1')
+  assert.equal(jobs.specs[0].kind, 'ark-auto')
+  assert.deepEqual(jobs.specs[0].toolCall, { callId: 'c-jobs', rootCallId: 'c-jobs' })
+  const out = await jobs.hooks[0].done
+  assert.equal(out.status, 'completed')
+  const r = JSON.parse(out.result)
+  assert.equal(r.ok, true)
+  assert.equal(r.stop_reason, 'completed')
+  assert.equal(r.stars, null, '星數沒有證據時保持 null')
+})
+
+test('ctx.jobs 取消 → 等同 ark_auto_stop：終止並熔斷', async t => {
+  let release: (() => void) | undefined
+  const runner: CommandRunner = (_b, _a, o) => new Promise(res => {
+    const fin = () => res(outcome({ code: null, signal: 'SIGTERM', aborted: true, killed_tree: true }))
+    if (o.signal?.aborted) fin(); else o.signal?.addEventListener('abort', fin, { once: true })
+    release = fin
+  })
+  const { b } = await setup(t, { guard: armed, auto: { background: true }, runner })
+  b.ctx.plugin(FakeJobs)
+  await new Promise(r => setTimeout(r, 10))
+  const v = await callAs(b, 'ark_auto_daily', {}, 'session-2')
+  assert.equal(v.job.registered, true)
+  const jobs = b.ctx.reflect.get('jobs') as unknown as FakeJobs
+  jobs.hooks[0].cancel('user')
+  const out = await jobs.hooks[0].done
+  assert.equal(out.status, 'killed')
+  assert.equal(JSON.parse(out.result).breaker.tripped, true)
+  assert.ok(release)
+})
+
+test('沒有 ctx.jobs 或沒有 agent → 退回 ark_auto_status 輪詢，任務照常執行', async t => {
+  const { b } = await setup(t, { guard: armed, auto: { background: true }, runner: plain })
+  const v = await callAs(b, 'ark_auto_startup', {})
+  assert.equal(v.started, true, JSON.stringify(v))
+  assert.equal(v.job.registered, false)
+  for (let i = 0; i < 50 && (b.ctx.arkAuto.status() as any).running; i++) await new Promise(r => setTimeout(r, 10))
+  assert.equal(((b.ctx.arkAuto.status() as any).last_result).ok, true)
+})
+
+test('明確指定 background:false 仍可前景執行', async t => {
+  const { b } = await setup(t, { guard: armed, auto: { background: true }, runner: plain })
+  const v = await callAs(b, 'ark_auto_startup', { background: false })
+  assert.equal(v.ok, true, JSON.stringify(v))
+  assert.equal(v.background, undefined)
 })

@@ -56,6 +56,20 @@ export function killTree(pid: number, platform: NodeJS.Platform = process.platfo
   return true
 }
 
+/**
+ * 立即且同步地終止整棵程序樹（不等寬限期）。給插件卸載與 process 'exit' 使用：
+ * 這兩個時機之後不會再有事件迴圈，不能依賴 killTree 的延遲 SIGKILL。
+ */
+export function killTreeNow(pid: number, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform === 'win32') {
+    const r = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+    return r.status === 0
+  }
+  try { process.kill(-pid, 'SIGKILL'); return true } catch {
+    try { process.kill(pid, 'SIGKILL'); return true } catch { return false }
+  }
+}
+
 export const defaultRunner: CommandRunner = (bin, argv, opts) => {
   const started = Date.now()
   const outMax = opts.stdoutTail ?? 256 * 1024

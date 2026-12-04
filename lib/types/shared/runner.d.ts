@@ -26,4 +26,9 @@ export interface RunOutcome {
 export type CommandRunner = (bin: string, argv: readonly string[], opts: RunOptions) => Promise<RunOutcome>;
 /** 終止整棵程序樹；回傳是否已送出終止指令。 */
 export declare function killTree(pid: number, platform?: NodeJS.Platform): boolean;
+/**
+ * 立即且同步地終止整棵程序樹（不等寬限期）。給插件卸載與 process 'exit' 使用：
+ * 這兩個時機之後不會再有事件迴圈，不能依賴 killTree 的延遲 SIGKILL。
+ */
+export declare function killTreeNow(pid: number, platform?: NodeJS.Platform): boolean;
 export declare const defaultRunner: CommandRunner;

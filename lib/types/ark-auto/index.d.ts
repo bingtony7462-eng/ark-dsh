@@ -20,6 +20,7 @@ export interface ArkAutoConfig {
     maxRuntimeMs: number;
     dryRun: boolean;
     dailyTasks: string[];
+    background: boolean;
 }
 export type RunKind = 'daily' | 'fight' | 'copilot' | 'startup' | 'task';
 declare module '@deepseek-ai/cordis' {
@@ -44,6 +45,14 @@ interface Plan {
     extra?: Record<string, unknown>;
     /** 實際 spawn 前最後一次核對（例如作業雜湊）。 */
     verify?: () => void;
+    /** 通過 ark-guard 授權後才寫出任務檔（被拒絕時不留檔案）。 */
+    write?: () => void;
+}
+/** 背景執行時呼叫端的身分，用來把工作登記到 DSH ctx.jobs。 */
+export interface CallerInfo {
+    owner?: string;
+    callId?: string;
+    rootCallId?: string;
 }
 export declare class ArkAuto extends Service {
     static inject: string[];
@@ -54,12 +63,20 @@ export declare class ArkAuto extends Service {
     private inflight;
     private last;
     constructor(ctx: Context, config: ArkAutoConfig);
+    /**
+     * 同步終止目前的 maa-cli 程序樹，並盡力熔斷（結果不明）。只在卸載 / 結束時呼叫：
+     * 之後可能沒有事件迴圈，所以不等寬限期、不截圖。
+     */
+    private killInflightNow;
     private get guard();
     clientType(): MaaClientType;
     private policy;
     private taskDir;
-    /** maa run 會替路徑補副檔名，所以檔名本身不可有點號；回傳不含副檔名的絕對路徑。 */
-    private writeTaskFile;
+    /**
+     * maa run 會替路徑補副檔名，所以檔名本身不可有點號；回傳不含副檔名的絕對路徑。
+     * 只決定路徑，不寫檔；write() 要在 ark-guard 授權之後才呼叫。
+     */
+    private taskFilePath;
     private dryTarget;
     private realTarget;
     planDaily(target: Target, args: {
@@ -72,7 +89,12 @@ export declare class ArkAuto extends Service {
     planCopilot(target: Target, args: Record<string, unknown>): Plan;
     planCustom(target: Target, args: Record<string, unknown>): Plan;
     status(): Record<string, unknown>;
-    launch(tool: string, kind: RunKind, need: 'fight' | 'run' | 'startup', callSignal: AbortSignal, background: boolean, build: (t: Target) => Plan): Promise<Record<string, unknown>>;
+    launch(tool: string, kind: RunKind, need: 'fight' | 'run' | 'startup', callSignal: AbortSignal, backgroundArg: boolean | undefined, build: (t: Target) => Plan, caller?: CallerInfo): Promise<Record<string, unknown>>;
+    /**
+     * 把已啟動的背景任務登記到 DSH ctx.jobs（有的話）。登記失敗不影響任務本身，
+     * 只是退回 ark_auto_status 輪詢。cancel 走同一個 AbortController，與 ark_auto_stop 等價。
+     */
+    private registerJob;
     private notice;
     private execute;
     private evaluate;
