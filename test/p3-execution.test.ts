@@ -452,6 +452,8 @@ test('P3 approval：approvalPolicy=deny 時敏感操作直接拒絕（不發請�
       assert.equal(r.isError, true, 'deny 政策下不得派發')
       assert.match(failure(r), /\[ark-guard:approval-policy\]/)
       assert.equal(adb.calls.length, 0, '被拒時不得送出座標')
+      // 錯誤訊息要帶自救方式（Tob 要求：不能只有抽象失敗）
+      assert.match(failure(r), /autoApproveTools/)
 
       // 白名單優先於 deny 政策：列進 autoApproveTools 的仍會放行
       const auto = await boot({ runtime: 'adb', guard: { ...ARMED, approvalPolicy: 'deny', autoApproveTools: ['device_swipe'] } })
