@@ -262,6 +262,8 @@ export class ArkGuard extends Service {
       approver_authorized: this.approverAuthorized,
       approver_whitelist: [...APPROVER_WHITELIST],
       config_fingerprint: this.configFingerprint,
+      approval_policy: this.config.approvalPolicy === 'deny' ? 'deny' : 'ask',
+      auto_approve_tools: [...this.config.autoApproveTools],
       config: this.configSnapshot(),
     }
     try { this.startupAudit.append(record) } catch (e) { this.log('startup_audit_failed', { error: String(e) }) }
@@ -716,6 +718,7 @@ export class ArkGuard extends Service {
         audit_dir: this.guardDir,
         policy: this.config.approvalPolicy === 'deny' ? 'deny' : 'ask',
         auto_approve_tools: [...this.config.autoApproveTools],
+        ...(this.config.approvalPolicy === 'deny' ? { note: 'deny：敏感工具僅 autoApproveTools 白名單可放行，其餘直接拒絕' } : { note: 'ask：敏感工具會發批准請求（本機待批卡無持久化/TTL，可能無限等待）' }),
       },
       // 宣告表現況：有哪些工具被宣告（含 tier）、legacy 白名單、自報 readOnly 被忽略次數。
       declarations: {
