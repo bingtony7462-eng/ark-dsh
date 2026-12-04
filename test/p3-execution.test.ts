@@ -442,6 +442,29 @@ test('P3 approval：autoApproveTools 白名單自動放行（僅 armed+approver 
     delete DEVICE_INPUT_OVERRIDES.runner
   }
 })
+test('P3 approval：approvalPolicy=deny 時敏感操作直接拒絕（不發請求、fail-closed）', async () => {
+  const adb = capture()
+  DEVICE_INPUT_OVERRIDES.runner = adb.runner
+  try {
+    const b = await boot({ runtime: 'adb', guard: { ...ARMED, approvalPolicy: 'deny' } })
+    try {
+      const r = await b.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
+      assert.equal(r.isError, true, 'deny 政策下不得派發')
+      assert.match(failure(r), /\[ark-guard:approval-policy\]/)
+      assert.equal(adb.calls.length, 0, '被拒時不得送出座標')
+
+      // 白名單優先於 deny 政策：列進 autoApproveTools 的仍會放行
+      const auto = await boot({ runtime: 'adb', guard: { ...ARMED, approvalPolicy: 'deny', autoApproveTools: ['device_swipe'] } })
+      try {
+        const r2 = await auto.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
+        assert.equal(r2.isError, false, failure(r2))
+        assert.equal(adb.calls.length, 1)
+      } finally { await auto.dispose() }
+    } finally { await b.dispose() }
+  } finally {
+    delete DEVICE_INPUT_OVERRIDES.runner
+  }
+})
 test('P3 tier 契約：action/approval 正確登記，AST 掃描仍只有 tool-helpers 直接註冊', async () => {
   const b = await boot({ runtime: 'adb', guard: {} })
   try {

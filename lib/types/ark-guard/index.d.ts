@@ -43,6 +43,8 @@ export interface ArkGuardConfig {
     allowRecruitExpedite: boolean;
     /** 允許自動批准的 approval 類工具名（預設空＝一律人工批准）。只在 armed 且 approver 合法時生效，且會寫稽核。 */
     autoApproveTools: string[];
+    /** 敏感操作沒被白名單放行時要問人（ask）還是直接拒絕（deny）。deny 用於「批准通道不可靠、不想無限等」的場合。 */
+    approvalPolicy: 'ask' | 'deny';
 }
 /** 執行前複查失敗（ark-auto 等模組會 catch 這個錯誤並回報原因）。 */
 export declare class GuardDenied extends Error {
