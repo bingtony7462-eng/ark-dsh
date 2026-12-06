@@ -74,3 +74,22 @@ export declare function prepareCopilotRun(req: CopilotRunRequest, opts?: {
     fetcher?: CopilotFetchLike;
     timeoutMs?: number;
 }): Promise<CopilotRunResult>;
+export type CopilotDocResult = {
+    ok: true;
+    doc: Record<string, unknown>;
+    stage_name: string;
+    source: 'prts' | 'maa_deprecated' | 'json' | 'file';
+    deprecated_format?: boolean;
+} | {
+    ok: false;
+    error: string;
+    hint: string;
+};
+/**
+ * 唯讀版本的作業載入：沿用 maa_copilot 的 prts://／JSON／本機路徑解析與結構驗證，
+ * 但**不釘檔、不寫任務檔、不執行**（給 copilot_preflight 這類純判定工具用）。
+ */
+export declare function loadCopilotDocument(input: string, opts?: {
+    fetcher?: CopilotFetchLike;
+    timeoutMs?: number;
+}): Promise<CopilotDocResult>;

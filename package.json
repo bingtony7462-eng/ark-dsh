@@ -1,6 +1,6 @@
 {
   "name": "ark-dsh",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
   "description": "明日方舟自動遊玩 dsh 隨插即用插件組（v1.1：P0 環境偵測 + ark-guard 安全門禁 + ark-auto MAA 日常一條龍）",
   "license": "MIT",
@@ -59,6 +59,10 @@
     "./ark-copilot": {
       "types": "./lib/types/ark-copilot/index.d.ts",
       "default": "./lib/ark-copilot/index.js"
+    },
+    "./ark-copilot-preflight": {
+      "types": "./lib/types/ark-copilot-preflight/index.d.ts",
+      "default": "./lib/ark-copilot-preflight/index.js"
     },
     "./ark-planner": {
       "types": "./lib/types/ark-planner/index.d.ts",

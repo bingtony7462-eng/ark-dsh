@@ -22,7 +22,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 
 ---
 
-## 目前階段：v1.1（P0/P1/P2 A-B/L2/L3/P3 + ark-auto 日常；ark-guard 預設未武裝）
+## 目前階段：v1.2（P0/P1/P2 A-B/L2/L3/P3 + ark-auto 日常 + copilot preflight；ark-guard 預設未武裝）
 
 | 模組 | 階段 | 狀態 |
 |---|---|---|
@@ -34,10 +34,11 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
 | ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
+| ark-copilot-preflight | v1.2 | `copilot_preflight`（tier=query）：作業 + box 的可執行性預檢（MMECH/MMISS/MZERO/MDATA/練度/UNKNOWN_CAP），只讀不算、不 spawn |
 | ark-planner | P2 Phase C | `ark_record_stage`（configure：關卡狀態寫入 store）、`ark_list_stages`（query）、`ark_next_stage`（query：透明可解釋的下一關建議；無資料回 todo） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊二十九個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`、`ark_auto_status`、`ark_auto_daily`、`ark_auto_fight`、`ark_auto_copilot`、`ark_auto_startup`、`ark_auto_task`、`ark_auto_stop`。
+對外註冊三十個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_preflight`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`、`ark_auto_status`、`ark_auto_daily`、`ark_auto_fight`、`ark_auto_copilot`、`ark_auto_startup`、`ark_auto_task`、`ark_auto_stop`。
 `query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup、ark_auto_daily/fight/copilot/startup/task）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
 武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。`ark_auto_*` 與 `maa_*` 的分工見下方「ark-auto 與 maa_* 的分工」。
 
@@ -299,12 +300,13 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 9. 平台：v1.1 規定資料放 `~/Library/Application Support/ark-dsh/`（macOS 路徑），Windows 改用 `%APPDATA%\ark-dsh\`；v1.1 的 Cookie 存 Keychain，Windows 上對應 Windows 認證管理員（P5 才用到，屆時實作）。
 10. 運行方式：v1.0/v1.1 只列 PlayCover / 模擬器；新增 Windows 官方 PC 客戶端（win32），P0 可驗收，P1 起執行路徑見上方選項。
 
-## 測試狀態（v1.1：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto，Windows / Node 24 實測）
+## 測試狀態（v1.2：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto + preflight，Windows / Node 24 實測）
 
-`npm test`：183 項 — 183 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
+`npm test`：202 項 — 202 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
 
 - `test/ark-auto.test.ts`（21 項）：dryRun 不 spawn、未武裝 deny、紅線（stone=1）、task 白名單/拒絕未知任務、Summary 解析（stars/goal 不臆測）、背景執行/停止/逾時、工具面 7 個 ark_auto_* 且不註冊 ark_guard_*。
 - `test/fight.test.ts`（3 項）與 `test/copilot.test.ts`（4 項）：client-type 推導/fail-fast、profile 預檢、copilot 任務檔+SHA-256 釘住。
+- `test/preflight.test.ts`（19 項）：MMECH/MMISS/MZERO/MDATA、caps 邊界（level==cap 過、cap+1 MDATA）、合法精英化集合（1★ E1 vs 2★ E1）、UNKNOWN_CAP 分層（key/非 key）、key_source、替補豁免、核心加嚴、stats 分離、工具層與原始碼掃描。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
@@ -328,6 +330,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 更新紀錄
 
+- **1.2.0**：新增 `ark-copilot-preflight` 模組與 `copilot_preflight`（tier=query）——把線下驗過的 copilot 可執行性判定正式化（caps、合法精英化、核心加嚴、替補豁免、UNKNOWN_CAP 分層、key_source）。
 - **1.1.1**：修正插件卸載 / dsh 結束時 maa-cli 不會停止的問題（孤兒程序）；執行類工具改為預設背景執行，並在 DSH 提供 `ctx.jobs` 時登記為背景工作（完成自動通知）；任務檔改為通過 ark-guard 授權後才寫出；新增跨平台程序樹終止測試與 GitHub Actions CI（ubuntu / macOS / Windows）。
 - **1.1.0**：合併上游 feat/ark-auto-v1.1（ark-auto 7 工具、shared/runner、ark-guard GuardDenied/authorize/停止與流水線），保留本地 maa_fight/maa_copilot/maa_startup/device_tap/device_swipe 與 client-type/optional stage/series/drops/dry_run/prts://；工具共 29 個。
 - 1.0.0：ark-planner Phase C、L3 guide_fetch_bili、材料刷取效率、L2 遠端作業檢索。

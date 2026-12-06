@@ -13,6 +13,7 @@ import * as guard from '../src/ark-guard/index.ts'
 import * as box from '../src/ark-box/index.ts'
 import * as guide from '../src/ark-guide/index.ts'
 import * as copilot from '../src/ark-copilot/index.ts'
+import * as preflight from '../src/ark-copilot-preflight/index.ts'
 import * as planner from '../src/ark-planner/index.ts'
 import * as strategy from '../src/ark-strategy/index.ts'
 import * as auto from '../src/ark-auto/index.ts'
@@ -98,7 +99,7 @@ export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win
     c.plugin(device, (opts.device ?? { adb: { adbPath: join(FIX, 'fake-adb.mjs'), serial: '127.0.0.1:16384' } }) as never)
     c.plugin(maa, { profile: opts.profile ?? 'default', binary: opts.maaBin ?? join(FIX, 'fake-maa.mjs'), fallbackBinary: '/nonexistent/maa-cli' } as never)
     if (opts.guard !== false) c.plugin(guard, (opts.guard ?? {}) as never)
-    for (const p of [box, guide, copilot, planner, strategy]) c.plugin(p)
+    for (const p of [box, guide, copilot, preflight, planner, strategy]) c.plugin(p)
     if (opts.auto !== false) c.plugin(auto, { background: false, ...(opts.auto && typeof opts.auto === 'object' ? opts.auto : {}) } as never)
   } })
   await tick(); await tick()

@@ -62,6 +62,10 @@
       name: '/ABS/PATH/ark-dsh/src/ark-guide/index.ts'
     - id: ark-copilot
       name: '/ABS/PATH/ark-dsh/src/ark-copilot/index.ts'
+    - id: ark-copilot-preflight
+      name: '/ABS/PATH/ark-dsh/src/ark-copilot-preflight/index.ts'
+      config:
+        caps: []
     - id: ark-planner
       name: '/ABS/PATH/ark-dsh/src/ark-planner/index.ts'
     - id: ark-strategy

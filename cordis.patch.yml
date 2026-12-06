@@ -35,6 +35,10 @@
       name: 'ark-dsh/ark-guide'
     - id: ark-copilot
       name: 'ark-dsh/ark-copilot'
+    - id: ark-copilot-preflight
+      name: 'ark-dsh/ark-copilot-preflight'
+      config:
+        caps: []
     - id: ark-planner
       name: 'ark-dsh/ark-planner'
     - id: ark-strategy
