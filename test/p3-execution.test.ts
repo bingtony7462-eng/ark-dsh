@@ -469,7 +469,7 @@ test('P3 純函式：fightArgv 位置參數、stone 雙層拒絕、profile 缺�
     const badStage = buildFightArgs({ stage: '1-7; rm -rf /', clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: env.dir })
     assert.equal(badStage.ok, false)
 
-    const noProfile = buildFightArgs({ stage: '1-7', clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: 'C:\\nonexistent\\maa-config' })
+    const noProfile = buildFightArgs({ stage: '1-7', clientType: 'Txwy' }, { address: SERIAL, profile: PROFILE, profileDir: join(env.dir, 'nonexistent-maa-config') })  // 跨平台絕對路徑（C:\ 開頭在 POSIX 不算絕對路徑）
     assert.equal(noProfile.ok, false)
     assert.match((noProfile as any).error, /maa init -n tw-local/)
 
