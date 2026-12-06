@@ -366,6 +366,7 @@ maa-cli 和 adb 不在 PATH 時會自動找（winget 安裝的 `maa-cli.exe`、M
 
 ## 更新紀錄
 
+- **1.3.2**：補上紅線 9 硬阻擋：`ark-guard` 在戰鬥進行中（`ark-auto` 戰鬥/日常任務執行中、同步戰鬥工具、`beginOperation` 或純程式碼戰鬥 HUD 偵測器回報戰鬥中／異常 fail-closed）一律拒絕 `device_tap` / `device_swipe`，不提供 `allow_in_battle` 繞過；同時把 `device_tap` / `device_swipe` 寫死排除於 `autoApproveTools` 之外，不可自動放行。
 - **1.3.1**：把 1.1.2 的 adb 自動偵測重放到 1.3.0：`ark-device` 的 adb 不在 PATH 時自動找 MuMu（`nx_main` / `shell`）與 Android SDK 的 adb，`device_tap` / `device_swipe` 也改用找到的路徑，並提示 maa-cli profile 要設 `adb_path`；`scripts/probe-maacore.py`（MaaCore 只讀探測）與 P3 橋接設計草案 `docs/p3-maacore-bridge.md`；修兩個只在 Linux/macOS 失敗的測試替身問題（`fake-adb.mjs` 寫完 stdout 立刻 `process.exit()` 會截斷 PNG；`C:\` 開頭的路徑在 POSIX 不是絕對路徑）。
 - **1.3.0**：`guide_search_remote` 新增 `level_keyword`（伺服器端篩選、一頁抓完）；新增 `guide_box_build`（tier=action，一鍵 OperBox→box：maa run＋asst.log 解析＋匯入）；補 copilot preflight 驗收段。
 - **1.2.1**：`own`/`owned` 別名正規化（兩欄都缺回明確錯誤，不再假 MMISS）；`maa_copilot` 預設先跑 preflight，不可執行回 `status=blocked`／`attempted=false` 且不 spawn，`skip_preflight` 逃生口會記 `skipped_preflight`；失敗訊息改成人話（實際練度＋門檻＋建議）。

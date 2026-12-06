@@ -542,54 +542,133 @@ test('P3 client-type：fight/copilot 一定要帶（不帶會被當國服認）�
   }
 })
 
-test('P3 approval：autoApproveTools 白名單自動放行（僅 armed+approver 生效），預設仍是 ask', async () => {
+test('P3 approval：autoApproveTools 白名單對一般敏感工具生效，但紅線 9 永不自動放行 device_tap／device_swipe', async () => {
   const adb = capture()
   DEVICE_INPUT_OVERRIDES.runner = adb.runner
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const env = fightEnv()
   try {
-    const auto = await boot({ runtime: 'adb', guard: { ...ARMED, autoApproveTools: ['device_tap'] } })
+    // 1) 一般敏感工具（例如設定為 sensitiveTools 的 maa_fight）列進 autoApproveTools 時，武裝後可自動放行
+    const autoGeneral = await boot({ runtime: 'adb', profile: PROFILE, guard: { ...ARMED, sensitiveTools: ['maa_fight'], autoApproveTools: ['maa_fight'] } })
     try {
-      const r = await auto.call('device_tap', { x: 100, y: 200 })
+      const r = await autoGeneral.call('maa_fight', { stage: '1-7', dry_run: true })
       assert.equal(r.isError, false, failure(r))
-      assert.equal(adb.calls.length, 1, '自動放行後要真的送出座標')
-    } finally { await auto.dispose() }
+    } finally { await autoGeneral.dispose() }
 
-    const off = await boot({ runtime: 'adb', guard: ARMED })
+    // 2) 紅線 9：即使把 device_tap / device_swipe 寫進 autoApproveTools，也絕不自動放行（仍回 ask、零座標送出）
+    const autoInput = await boot({ runtime: 'adb', guard: { ...ARMED, autoApproveTools: ['device_tap', 'device_swipe'] } })
     try {
-      const r2 = await off.call('device_tap', { x: 1, y: 2 })
-      assert.equal(r2.isError, true, '預設 autoApproveTools 為空 → 仍要 ask')
-      assert.match(failure(r2), /\[ark-guard:approval\]/)
-    } finally { await off.dispose() }
+      const rTap = await autoInput.call('device_tap', { x: 100, y: 200 })
+      assert.equal(rTap.isError, true, '紅線 9：device_tap 不得被 autoApproveTools 自動放行')
+      assert.match(failure(rTap), /\[ark-guard:approval\]/)
+      const rSwipe = await autoInput.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
+      assert.equal(rSwipe.isError, true, '紅線 9：device_swipe 不得被 autoApproveTools 自動放行')
+      assert.match(failure(rSwipe), /\[ark-guard:approval\]/)
+      assert.equal(adb.calls.length, 0, '未經人工批准不得送出座標')
+      const st = autoInput.ctx.arkGuard.summary() as any
+      assert.deepEqual(st.approvals.auto_approve_tools, [])
+      assert.deepEqual(st.approvals.ignored_auto_approve_tools, ['device_tap', 'device_swipe'])
+    } finally { await autoInput.dispose() }
 
-    const unarmed = await boot({ runtime: 'adb', guard: { autoApproveTools: ['device_tap'] } })
+    // 3) 未武裝時白名單一律不生效
+    const unarmed = await boot({ runtime: 'adb', profile: PROFILE, guard: { sensitiveTools: ['maa_fight'], autoApproveTools: ['maa_fight'] } })
     try {
-      const r3 = await unarmed.call('device_tap', { x: 1, y: 2 })
+      const r3 = await unarmed.call('maa_fight', { stage: '1-7', dry_run: true })
       assert.equal(r3.isError, true, '未武裝時白名單不得放行')
       assert.match(failure(r3), /not-armed|approval/)
     } finally { await unarmed.dispose() }
   } finally {
     delete DEVICE_INPUT_OVERRIDES.runner
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
   }
 })
-test('P3 approval：approvalPolicy=deny 時敏感操作直接拒絕（不發請求、fail-closed）', async () => {
+test('P3 approval：approvalPolicy=deny 時敏感操作直接拒絕；device_swipe 即使進白名單也拒', async () => {
   const adb = capture()
   DEVICE_INPUT_OVERRIDES.runner = adb.runner
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const env = fightEnv()
   try {
     const b = await boot({ runtime: 'adb', guard: { ...ARMED, approvalPolicy: 'deny' } })
     try {
       const r = await b.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
       assert.equal(r.isError, true, 'deny 政策下不得派發')
       assert.match(failure(r), /\[ark-guard:approval-policy\]/)
+      assert.match(failure(r), /紅線 9/)
       assert.equal(adb.calls.length, 0, '被拒時不得送出座標')
-      // 錯誤訊息要帶自救方式（Tob 要求：不能只有抽象失敗）
-      assert.match(failure(r), /autoApproveTools/)
 
-      // 白名單優先於 deny 政策：列進 autoApproveTools 的仍會放行
-      const auto = await boot({ runtime: 'adb', guard: { ...ARMED, approvalPolicy: 'deny', autoApproveTools: ['device_swipe'] } })
+      // 紅線 9：device_swipe 就算塞進 autoApproveTools，在 deny 政策下依然被拒
+      const autoSwipe = await boot({ runtime: 'adb', guard: { ...ARMED, approvalPolicy: 'deny', autoApproveTools: ['device_swipe'] } })
       try {
-        const r2 = await auto.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
-        assert.equal(r2.isError, false, failure(r2))
-        assert.equal(adb.calls.length, 1)
-      } finally { await auto.dispose() }
+        const r2 = await autoSwipe.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
+        assert.equal(r2.isError, true, '紅線 9：device_swipe 不得被白名單放行')
+        assert.match(failure(r2), /\[ark-guard:approval-policy\]/)
+        assert.equal(adb.calls.length, 0)
+      } finally { await autoSwipe.dispose() }
+
+      // 一般敏感工具：白名單仍可覆寫 deny 政策
+      const autoGeneral = await boot({ runtime: 'adb', profile: PROFILE, guard: { ...ARMED, approvalPolicy: 'deny', sensitiveTools: ['maa_fight'], autoApproveTools: ['maa_fight'] } })
+      try {
+        const r3 = await autoGeneral.call('maa_fight', { stage: '1-7', dry_run: true })
+        assert.equal(r3.isError, false, failure(r3))
+      } finally { await autoGeneral.dispose() }
+    } finally { await b.dispose() }
+  } finally {
+    delete DEVICE_INPUT_OVERRIDES.runner
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+  }
+})
+test('P3 紅線 9：戰鬥進行中硬擋 device_tap／device_swipe（不提供 allow_in_battle 繞過），結束後恢復 approval 流程', async () => {
+  const adb = capture()
+  DEVICE_INPUT_OVERRIDES.runner = adb.runner
+  try {
+    const b = await boot({ runtime: 'adb', guard: ARMED })
+    try {
+      // 1) beginBattle 登記戰鬥中 → 無條件硬擋（即使帶 allow_in_battle: true 也無效）
+      const end = b.ctx.arkGuard.beginBattle('run-1', { tool: 'ark_auto_fight', kind: 'fight', stage: '13-19' })
+      try {
+        assert.equal(b.ctx.arkGuard.inBattle, true)
+        const rTap = await b.call('device_tap', { x: 100, y: 200, allow_in_battle: true })
+        assert.equal(rTap.isError, true)
+        assert.match(failure(rTap), /\[ark-guard:redline-9\]/)
+        const rSwipe = await b.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4, allow_in_battle: true })
+        assert.equal(rSwipe.isError, true)
+        assert.match(failure(rSwipe), /\[ark-guard:redline-9\]/)
+        assert.equal(adb.calls.length, 0)
+      } finally { end() }
+      assert.equal(b.ctx.arkGuard.inBattle, false)
+
+      // 2) breaker beginOperation 期間也視為戰鬥中 → 硬擋
+      b.ctx.arkGuard.beginOperation('1-7')
+      try {
+        const rOp = await b.call('device_tap', { x: 50, y: 60 })
+        assert.equal(rOp.isError, true)
+        assert.match(failure(rOp), /\[ark-guard:redline-9\]/)
+      } finally { b.ctx.arkGuard.endOperation() }
+
+      // 3) 純程式碼 battleDetector 偵測到戰鬥 HUD → 硬擋；偵測器異常 → fail-closed 硬擋
+      b.ctx.arkGuard.setBattleDetector(() => ({ inBattle: true, reason: '偵測到暫停鍵與費用條' }))
+      try {
+        const rHud = await b.call('device_tap', { x: 10, y: 20 })
+        assert.equal(rHud.isError, true)
+        assert.match(failure(rHud), /\[ark-guard:redline-9\]/)
+        assert.match(failure(rHud), /暫停鍵與費用條/)
+
+        b.ctx.arkGuard.setBattleDetector(() => { throw new Error('screencap error') })
+        const rErr = await b.call('device_swipe', { x1: 1, y1: 2, x2: 3, y2: 4 })
+        assert.equal(rErr.isError, true)
+        assert.match(failure(rErr), /\[ark-guard:redline-9\]/)
+        assert.match(failure(rErr), /fail-closed/)
+      } finally { b.ctx.arkGuard.setBattleDetector(null) }
+
+      // 4) 戰鬥結束且無戰鬥畫面後，回到正常的 approval（ask）流程，不會永久鎖死
+      const rAfter = await b.call('device_tap', { x: 100, y: 200 })
+      assert.equal(rAfter.isError, true)
+      assert.match(failure(rAfter), /\[ark-guard:approval\]/)
+      assert.equal(adb.calls.length, 0)
     } finally { await b.dispose() }
   } finally {
     delete DEVICE_INPUT_OVERRIDES.runner

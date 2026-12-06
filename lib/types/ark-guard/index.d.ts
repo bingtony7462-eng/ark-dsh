@@ -59,6 +59,22 @@ export interface AuthorizeRequest {
     medicine: number;
     stone: number;
 }
+/** 紅線 9：進行中的戰鬥登記（由 ark-auto / 戰鬥執行器在開打前登記、結束時解除）。 */
+export interface ActiveBattle {
+    id: string;
+    tool: string;
+    kind?: string;
+    stage?: string;
+    started_at: string;
+}
+/** 紅線 9：可外掛的純程式碼戰鬥畫面偵測器（例如比對實機 HUD 特徵；不得呼叫模型）。 */
+export type BattleDetector = () => Promise<{
+    inBattle: boolean;
+    reason?: string;
+} | null> | {
+    inBattle: boolean;
+    reason?: string;
+} | null;
 declare module '@deepseek-ai/cordis' {
     interface Context {
         arkGuard: ArkGuard;
@@ -91,6 +107,10 @@ export declare class ArkGuard extends Service {
     private ledgerBroken;
     /** 允許「未武裝但 dryRun」的模組（ark-auto 的 dryRun 用；只影響 action/approval）。 */
     private readonly dryRunModules;
+    /** 紅線 9：目前進行中的戰鬥（背景或前景任務）；有任一筆即硬擋 device_tap / device_swipe。 */
+    private readonly activeBattlesMap;
+    /** 紅線 9：可選的純程式碼戰鬥畫面偵測器（不呼叫模型）。 */
+    private battleDetector;
     constructor(ctx: Context, config: ArkGuardConfig);
     /** 武裝只認設定檔，而且 approver 必須是主人本人（白名單寫死）。 */
     get armed(): boolean;
@@ -98,6 +118,21 @@ export declare class ArkGuard extends Service {
     get capabilities(): 'guarded' | 'query_only';
     /** ark-auto 的 dryRun：未武裝時允許該模組的 action/approval 工具（只產生 argv，不 spawn）。 */
     allowUnarmedDryRun(module: string): () => void;
+    /**
+     * 紅線 9：登記進行中的戰鬥（回傳冪等解除函式）。
+     * 只要有任何進行中的戰鬥，device_tap / device_swipe 一律硬擋，不提供 allow_in_battle 繞過。
+     */
+    beginBattle(id: string, meta: {
+        tool: string;
+        kind?: string;
+        stage?: string;
+    }): () => void;
+    /** 紅線 9：掛載純程式碼戰鬥畫面偵測器（傳 null 清除）。 */
+    setBattleDetector(detector: BattleDetector | null): void;
+    /** 紅線 9：同步狀態下是否處於戰鬥中（含背景戰鬥登記、同步戰鬥工具、breaker 操作中）。 */
+    get inBattle(): boolean;
+    activeBattles(): ActiveBattle[];
+    private detectBattleContext;
     /** 執行前複查（縱深防禦）：碎石、理智藥上限、武裝、熔斷。違反時拋 GuardDenied。 */
     authorize(req: AuthorizeRequest): void;
     /** ark-auto 實際開跑前保留理智藥額度（記帳）。dryRun 不會呼叫。 */

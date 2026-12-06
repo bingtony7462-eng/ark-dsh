@@ -42,6 +42,22 @@ export const DEFAULT_SENSITIVE_TOOLS: readonly string[] = [
   'maa_recruit_tags',
 ]
 
+/** 紅線 9：直接座標輸入工具，只處理突發彈窗、不用於戰鬥。 */
+export const DEVICE_INPUT_TOOLS: readonly string[] = ['device_tap', 'device_swipe']
+
+/** 紅線 9：絕不允許加入 autoApproveTools 自動放行的工具（寫死在程式裡，設定檔無法覆寫）。 */
+export const NEVER_AUTO_APPROVE_TOOLS: readonly string[] = [...DEVICE_INPUT_TOOLS]
+
+/** 同步執行期間視為「戰鬥中」的工具（背景任務另經 arkGuard.beginBattle 登記）。 */
+export const BATTLE_TOOLS: readonly string[] = [
+  'maa_fight',
+  'maa_copilot',
+  'ark_auto_fight',
+  'ark_auto_copilot',
+  'ark_auto_daily',
+  'ark_auto_task',
+]
+
 export interface SpendRequest {
   stone: number
   medicine: number

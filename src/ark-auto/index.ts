@@ -392,23 +392,28 @@ export class ArkAuto extends Service {
 
   private async execute(inflight: Inflight, target: Target, plan: Plan, base: Record<string, unknown>): Promise<Record<string, unknown>> {
     const runner = ArkAuto.runnerOverride ?? defaultRunner
+    // 紅線 9：除 startup 外，所有 ark-auto 任務執行期間登記為戰鬥中，硬擋 device_tap / device_swipe。
+    const endBattle = inflight.kind === 'startup'
+      ? null
+      : this.guard.beginBattle(inflight.run_id, { tool: inflight.tool, kind: inflight.kind })
     let out: RunOutcome
     try {
-      out = await runner(target.binary, plan.argv, {
-        timeoutMs: this.config.maxRuntimeMs,
-        signal: inflight.controller.signal,
-        onSpawn: pid => { inflight.pid = pid },
-      })
-    } catch (e) {
-      out = { code: null, signal: null, timed_out: false, aborted: false, pid: null, stdout: '', stderr: '', error: (e as Error).message, duration_ms: 0, killed_tree: false }
-    }
-    try {
+      try {
+        out = await runner(target.binary, plan.argv, {
+          timeoutMs: this.config.maxRuntimeMs,
+          signal: inflight.controller.signal,
+          onSpawn: pid => { inflight.pid = pid },
+        })
+      } catch (e) {
+        out = { code: null, signal: null, timed_out: false, aborted: false, pid: null, stdout: '', stderr: '', error: (e as Error).message, duration_ms: 0, killed_tree: false }
+      }
       const result = await this.evaluate(inflight, plan, base, out)
       this.last = result
       this.ctx.ark.store.setKv('auto.last', result)
       this.ctx.ark.store.log(inflight.run_id, 'ark-auto', 'result', { ok: result.ok, stop_reason: result.stop_reason, battle_result: result.battle_result, exit: result.exit })
       return result
     } finally {
+      endBattle?.()
       if (this.inflight === inflight) this.inflight = null
     }
   }

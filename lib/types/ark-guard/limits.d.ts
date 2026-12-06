@@ -14,6 +14,12 @@ export declare const APPROVER_WHITELIST: readonly string[];
 export declare const ARK_TOOL_PREFIX: RegExp;
 /** 預設敏感操作（需外部批准）：公招加急、高星標籤。可由設定 sensitiveTools 追加。 */
 export declare const DEFAULT_SENSITIVE_TOOLS: readonly string[];
+/** 紅線 9：直接座標輸入工具，只處理突發彈窗、不用於戰鬥。 */
+export declare const DEVICE_INPUT_TOOLS: readonly string[];
+/** 紅線 9：絕不允許加入 autoApproveTools 自動放行的工具（寫死在程式裡，設定檔無法覆寫）。 */
+export declare const NEVER_AUTO_APPROVE_TOOLS: readonly string[];
+/** 同步執行期間視為「戰鬥中」的工具（背景任務另經 arkGuard.beginBattle 登記）。 */
+export declare const BATTLE_TOOLS: readonly string[];
 export interface SpendRequest {
     stone: number;
     medicine: number;
