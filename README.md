@@ -165,6 +165,16 @@ npm install
 npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動偵測並截圖
 ```
 
+### P3 前置：MaaCore 直連探測（只讀，選做）
+
+P3「AI 自己打」會用獨立的 Python 橋接程式直接載入 maa-cli 已安裝的 MaaCore（設計見 [docs/p3-maacore-bridge.md](docs/p3-maacore-bridge.md)）。下面這支腳本只連線、讀版本、截一張圖，**不點擊、不開始任何任務**；需要 Python 3.8 以上，執行前請先停止 ark_auto / maa：
+
+```powershell
+python scripts\probe-maacore.py --adb-serial 127.0.0.1:16384
+```
+
+報告寫到同一個 `acceptance` 資料夾（`probe-maacore-<時間>.json`、`.png`、回調訊息 `.jsonl`）。`ok: true` 才代表這條路在你的電腦上可行。
+
 ### Windows + 官方 PC 客戶端（台服 GRYPHLINK 啟動器）注意事項
 
 1. 先用啟動器**手動開好遊戲**（MAA 的 PC 控制器不支援自動啟動遊戲，見 MAA issue #17653）。
