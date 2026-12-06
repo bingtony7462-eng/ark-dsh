@@ -91,6 +91,8 @@ export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win
   // 自己建的 dataDir 由 dispose 負責刪；呼叫端自己傳進來的（跨重啟共用）不刪，留給呼叫端／exit hook。
   const ownsDataDir = opts.dataDir === undefined
   const dataDir = opts.dataDir ?? makeTempDir('ark-data-')
+  // 測試不可撿到 CI 機器上真的 adb（GitHub runner 內建 Android SDK）。
+  device.ArkDevice.adbCandidates = () => []
   const ctx = new Context()
   ctx.plugin(SystemPrompt)
   ctx.plugin(ToolRegistry)

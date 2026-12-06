@@ -32,6 +32,8 @@ export declare class ArkDevice extends Service {
     /** 測試用：可注入替代後端或指定自動偵測平台。 */
     static overrides: Partial<Record<Kind, DeviceBackend>>;
     static platformOverride: NodeJS.Platform | null;
+    /** 測試用：取代 adb 候選路徑偵測。 */
+    static adbCandidates: (() => string[]) | null;
     static Config: z<ArkDeviceConfig>;
     readonly config: ArkDeviceConfig;
     constructor(ctx: Context, config: ArkDeviceConfig);
@@ -39,6 +41,11 @@ export declare class ArkDevice extends Service {
     private currentBackends;
     get requestedMode(): 'auto' | 'unset' | Kind;
     status(signal: AbortSignal): Promise<Record<string, unknown>>;
+    /**
+     * 實際要用的 adb 路徑：設定值能啟動就用設定值；預設 'adb' 不在 PATH 時改用 MuMu / Android SDK 候選。
+     * 給 device_tap / device_swipe 用，避免它們在 adb 不在 PATH 時直接 ENOENT。測試注入的替代後端不是 AdbBackend 時回設定值。
+     */
+    adbPath(signal: AbortSignal): Promise<string>;
     /** Fight preparation requires explicit ADB mode. Never fall back from a native window. */
     fightAddress(signal: AbortSignal): Promise<string>;
     /**

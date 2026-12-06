@@ -8,6 +8,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { AdbBackend, PlayCoverBackend, type DeviceBackend, type BackendProbe } from './backends.ts'
 import { Win32Backend, type Win32Config } from './win32.ts'
 import { checkPng } from '../shared/png.ts'
+import { extraAdbCandidates } from './adb-path.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import { buildSwipeArgs, buildTapArgs, inputBackendError, runAdbCommand, validCoord } from './input.ts'
 import type { ConcreteRuntime } from '../ark-core/index.ts'
@@ -37,6 +38,8 @@ export class ArkDevice extends Service {
   /** 測試用：可注入替代後端或指定自動偵測平台。 */
   static overrides: Partial<Record<Kind, DeviceBackend>> = {}
   static platformOverride: NodeJS.Platform | null = null
+  /** 測試用：取代 adb 候選路徑偵測。 */
+  static adbCandidates: (() => string[]) | null = null
 
   static Config: z<ArkDeviceConfig> = z.object({
     backend: z.union(['auto', 'playcover', 'adb', 'win32'] as const).default('auto').description('auto = 跟隨 ark-core.runtime 或依系統自動偵測'),
@@ -71,6 +74,8 @@ export class ArkDevice extends Service {
     const adbCfg = {
       ...this.config.adb,
       serial: this.config.adb.serial || prefs.adbSerial || '',
+      // 只有使用預設 'adb' 時才自動找 MuMu / Android SDK 的 adb；使用者填了路徑就只用那一個。
+      fallbackPaths: this.config.adb.adbPath === 'adb' ? (ArkDevice.adbCandidates ?? extraAdbCandidates)() : [],
     }
     const w32Cfg: Win32Config = {
       windowTitles: (this.config.win32.windowTitles.length > 0 && (this.config.win32.windowTitles.length !== 2 || this.config.win32.windowTitles[0] !== '明日方舟' || this.config.win32.windowTitles[1] !== 'Arknights'))
@@ -92,6 +97,15 @@ export class ArkDevice extends Service {
   }
 
   async status(signal: AbortSignal) { return this.screenshotStatus(signal, false) }
+
+  /**
+   * 實際要用的 adb 路徑：設定值能啟動就用設定值；預設 'adb' 不在 PATH 時改用 MuMu / Android SDK 候選。
+   * 給 device_tap / device_swipe 用，避免它們在 adb 不在 PATH 時直接 ENOENT。測試注入的替代後端不是 AdbBackend 時回設定值。
+   */
+  async adbPath(signal: AbortSignal): Promise<string> {
+    const adb = this.currentBackends().adb
+    return adb instanceof AdbBackend ? adb.resolveAdbPath(signal) : this.config.adb.adbPath
+  }
 
   /** Fight preparation requires explicit ADB mode. Never fall back from a native window. */
   async fightAddress(signal: AbortSignal): Promise<string> {
@@ -231,7 +245,7 @@ export const inputPlugin = {
         if (!serial) return asJson({ ok: false, todo: false, reason: '請設定 ark-device.adb.serial（有多台裝置時必填）', runtime })
         if (!validCoord(args.x) || !validCoord(args.y)) return asJson({ ok: false, todo: false, reason: 'x / y 必須是非負整數座標' })
         const argv = buildTapArgs(serial, args.x, args.y)
-        const r = await runAdbCommand(ctx.arkDevice.config.adb.adbPath, argv)
+        const r = await runAdbCommand(await ctx.arkDevice.adbPath(AbortSignal.timeout(15_000)), argv)
         return asJson({
           ok: r.ok, todo: false, reason: r.ok ? null : (r.error ?? 'adb input tap 失敗'), runtime, argv,
           exit_code: r.code, timed_out: r.timedOut, stdout_tail: tail(r.stdout), stderr_tail: tail(r.stderr),
@@ -261,7 +275,7 @@ export const inputPlugin = {
         }
         const duration = Math.max(50, Math.min(5000, Math.trunc(Number(args.duration ?? 300))))
         const argv = buildSwipeArgs(serial, args.x1, args.y1, args.x2, args.y2, duration)
-        const r = await runAdbCommand(ctx.arkDevice.config.adb.adbPath, argv)
+        const r = await runAdbCommand(await ctx.arkDevice.adbPath(AbortSignal.timeout(15_000)), argv)
         return asJson({
           ok: r.ok, todo: false, reason: r.ok ? null : (r.error ?? 'adb input swipe 失敗'), runtime, argv,
           exit_code: r.code, timed_out: r.timedOut, stdout_tail: tail(r.stdout), stderr_tail: tail(r.stderr),

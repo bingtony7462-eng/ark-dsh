@@ -225,6 +225,26 @@ npm install
 npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動偵測並截圖
 ```
 
+### P3 前置：MaaCore 直連探測（只讀，選做）
+
+P3「AI 自己打」會用獨立的 Python 橋接程式直接載入 maa-cli 已安裝的 MaaCore（設計見 [docs/p3-maacore-bridge.md](docs/p3-maacore-bridge.md)）。下面這支腳本只連線、讀版本、截一張圖，**不點擊、不開始任何任務**；需要 Python 3.8 以上，執行前請先停止 ark_auto / maa：
+
+```powershell
+python scripts\probe-maacore.py --adb-serial 127.0.0.1:16384
+```
+
+maa-cli 和 adb 不在 PATH 時會自動找（winget 安裝的 `maa-cli.exe`、MuMu 的 `nx_main\adb.exe` / `shell\adb.exe`、Android SDK）。自動找不到再加 `--maa "<maa-cli.exe 完整路徑>"` 或 `--adb-path "<adb.exe 完整路徑>"`。
+
+2026-12-06 實機結果（Windows + MuMu + 台服）：MaaCore v6.23.1 與 maa-cli 一致、6 層資源含 `global/txwy` 全部載入、ADB `127.0.0.1:16384`（config `General`）連線成功、截圖 1280×720 非全黑、收到 9 筆回調、沒有啟動任何任務，11 項全部通過。
+
+報告寫到同一個 `acceptance` 資料夾（`probe-maacore-<時間>.json`、`.png`、回調訊息 `.jsonl`）。`ok: true` 才代表這條路在你的電腦上可行。
+
+### adb 不在 PATH（MuMu 預設就是這樣）
+
+- `ark-device` 的 `adbPath` 維持預設 `adb` 時，若 `adb` 無法啟動，會依序試 MuMu（`C:\Program Files\Netease\<MuMu 資料夾>\nx_main\adb.exe` 或 `shell\adb.exe`）與 Android SDK 的 adb（只試實際存在的檔案）。`ark_status` 的 `detail.adb_path` / `adb_tried` 會顯示實際用的路徑與試過哪些。截圖、`device_tap` / `device_swipe` 都用同一個找到的路徑。
+- adb 能啟動但回報錯誤（例如 daemon 起不來）時**不換路徑**，照實回報，避免掩蓋真實錯誤。你自己填了 `adbPath` 就只用那一個。
+- **maa-cli 不會自動找 adb**：若 `ark_status` 出現 `maa_cli_hint`，請在 maa-cli 的 profile（`maa dir config` 底下 `profiles\default.toml`）設 `[connection]` 的 `adb_path = 'C:\Program Files\Netease\MuMuPlayer\nx_main\adb.exe'`。Windows 路徑要用**單引號**，TOML 的雙引號會把反斜線當跳脫字元。
+
 ### Windows + 官方 PC 客戶端（台服 GRYPHLINK 啟動器）注意事項
 
 1. 先用啟動器**手動開好遊戲**（MAA 的 PC 控制器不支援自動啟動遊戲，見 MAA issue #17653）。
@@ -346,6 +366,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 更新紀錄
 
+- **1.3.1**：把 1.1.2 的 adb 自動偵測重放到 1.3.0：`ark-device` 的 adb 不在 PATH 時自動找 MuMu（`nx_main` / `shell`）與 Android SDK 的 adb，`device_tap` / `device_swipe` 也改用找到的路徑，並提示 maa-cli profile 要設 `adb_path`；`scripts/probe-maacore.py`（MaaCore 只讀探測）與 P3 橋接設計草案 `docs/p3-maacore-bridge.md`；修兩個只在 Linux/macOS 失敗的測試替身問題（`fake-adb.mjs` 寫完 stdout 立刻 `process.exit()` 會截斷 PNG；`C:\` 開頭的路徑在 POSIX 不是絕對路徑）。
 - **1.3.0**：`guide_search_remote` 新增 `level_keyword`（伺服器端篩選、一頁抓完）；新增 `guide_box_build`（tier=action，一鍵 OperBox→box：maa run＋asst.log 解析＋匯入）；補 copilot preflight 驗收段。
 - **1.2.1**：`own`/`owned` 別名正規化（兩欄都缺回明確錯誤，不再假 MMISS）；`maa_copilot` 預設先跑 preflight，不可執行回 `status=blocked`／`attempted=false` 且不 spawn，`skip_preflight` 逃生口會記 `skipped_preflight`；失敗訊息改成人話（實際練度＋門檻＋建議）。
 - **1.2.0**：新增 `ark-copilot-preflight` 模組與 `copilot_preflight`（tier=query）——把線下驗過的 copilot 可執行性判定正式化（caps、合法精英化、核心加嚴、替補豁免、UNKNOWN_CAP 分層、key_source）。
