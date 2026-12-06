@@ -19,12 +19,19 @@ export interface DeviceBackend {
 export interface AdbConfig {
     adbPath: string;
     serial: string;
+    /** adbPath 無法啟動（例如不在 PATH）時依序嘗試的實際存在路徑；只有使用預設 'adb' 時才會提供。 */
+    fallbackPaths?: readonly string[];
 }
 export declare class AdbBackend implements DeviceBackend {
     readonly kind: "adb";
     private cfg;
+    /** 實際能啟動的 adb 路徑（探測後確定）。 */
+    private resolved;
     constructor(cfg: AdbConfig);
     private serialArgs;
+    /** 找出可啟動的 adb：先用設定值，只有「無法啟動」（不是 adb 本身回報錯誤）時才換下一個候選。 */
+    private devices;
+    get adbPath(): string;
     probe(signal: AbortSignal): Promise<BackendProbe>;
     screenshot(signal: AbortSignal): Promise<Capture>;
 }

@@ -85,6 +85,7 @@ MAA 是 AGPL-3.0。橋接程式**不複製** MAA 的 `asst.py`，只依 `AsstCal
 1. `npm run p0`（既有 P0 實機驗收）全部通過。
 2. `python scripts/probe-maacore.py --adb-serial 127.0.0.1:16384` 的 `ok` 為 `true`：
    MaaCore 可載入、版本與 maa-cli 一致、台服資源載入、ADB 連線、截圖非全黑、收到回調、沒有開始任何任務。
+   **2026-12-06 實機通過**（Windows + MuMu + 台服）：MaaCore v6.23.1、6 層資源含 `global/txwy`、`127.0.0.1:16384` + config `General` 連線、截圖 1280×720 平均亮度 50.3、9 筆回調（ConnectionInfo ×5、ResolutionInfo、AsyncCallInfo、Destroyed）、`no_task_started: true`。
 3. 實機手動確認台服戰鬥中可以「暫停後部署」。
 
 ## 已知風險

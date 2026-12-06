@@ -15,7 +15,9 @@ ark-dsh P3 可行性探測：直接載入 MaaCore（只讀，不點擊、不戰�
 
 用法（Windows PowerShell，MuMu）：
   python scripts\\probe-maacore.py --adb-serial 127.0.0.1:16384
-  python scripts\\probe-maacore.py --adb-path "C:\\Program Files\\Netease\\MuMuPlayer-12.0\\shell\\adb.exe" --adb-serial 127.0.0.1:16384
+maa-cli 與 adb 不在 PATH 時會自動找：winget 的 maa-cli.exe、MuMu 的 nx_main\\adb.exe 或 shell\\adb.exe、
+Android SDK。自動找不到再手動指定：
+  python scripts\\probe-maacore.py --maa "<maa-cli.exe 完整路徑>" --adb-path "C:\\Program Files\\Netease\\MuMuPlayer\\nx_main\\adb.exe"
 
 報告：<資料目錄>/acceptance/probe-maacore-<時間>.json 與同名 .png、.jsonl（回調訊息）
   Windows：%APPDATA%\\ark-dsh    macOS：~/Library/Application Support/ark-dsh
@@ -62,6 +64,66 @@ def default_data_dir() -> pathlib.Path:
     return pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local" / "share")) / "ark-dsh"
 
 
+def _existing(paths):
+    out = []
+    for p in paths:
+        p = str(p)
+        if p not in out and os.path.isfile(p):
+            out.append(p)
+    return out
+
+
+def maa_candidates():
+    """與 src/ark-maa/index.ts extraMaaCandidates 相同的位置：PATH → winget Links/Packages → cargo / Homebrew。"""
+    out = [w for w in (shutil.which("maa"), shutil.which("maa-cli")) if w]
+    home = pathlib.Path.home()
+    if SYSTEM == "windows":
+        local = pathlib.Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+        extra = [local / "Microsoft" / "WinGet" / "Links" / "maa-cli.exe"]
+        pkgs = local / "Microsoft" / "WinGet" / "Packages"
+        if pkgs.is_dir():
+            extra += [d / "maa-cli.exe" for d in sorted(pkgs.iterdir()) if d.name.startswith("MaaAssistantArknights.maa-cli")]
+        extra.append(home / ".cargo" / "bin" / "maa.exe")
+    elif SYSTEM == "darwin":
+        extra = ["/opt/homebrew/bin/maa", "/usr/local/bin/maa", home / ".cargo" / "bin" / "maa"]
+    else:
+        extra = [home / ".cargo" / "bin" / "maa"]
+    return _existing(out + extra)
+
+
+def adb_candidates():
+    """與 src/ark-device/adb-path.ts extraAdbCandidates 相同：PATH → MuMu（nx_main / shell）→ Android SDK。"""
+    out = [w for w in (shutil.which("adb"),) if w]
+    home = pathlib.Path.home()
+    extra = []
+    if SYSTEM == "windows":
+        roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")]
+        roots += [f"{d}:\\{n}" for d in "CDEF" for n in ("Program Files", "Program Files (x86)")]
+        for r in dict.fromkeys(x for x in roots if x):
+            netease = pathlib.Path(r) / "Netease"
+            try:
+                dirs = sorted(d for d in netease.iterdir() if d.is_dir() and "mumu" in d.name.lower())
+            except OSError:
+                continue
+            for d in dirs:
+                extra += [d / "nx_main" / "adb.exe", d / "shell" / "adb.exe"]
+        local = pathlib.Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+        extra.append(local / "Android" / "Sdk" / "platform-tools" / "adb.exe")
+    elif SYSTEM == "darwin":
+        extra = ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", home / "Library" / "Android" / "sdk" / "platform-tools" / "adb"]
+    else:
+        extra = ["/usr/bin/adb", "/usr/local/bin/adb", home / "Android" / "Sdk" / "platform-tools" / "adb"]
+    return _existing(out + extra)
+
+
+def resolve_tool(given, default, finder):
+    """使用者有填路徑就只用那個；用預設名稱時才自動偵測。回傳 (路徑或 None, 是否自動偵測, 候選清單)。"""
+    if given != default:
+        return (given if (os.path.isfile(given) or shutil.which(given)) else None), False, [given]
+    cands = finder()
+    return (cands[0] if cands else None), True, cands
+
+
 def run_maa(maa: str, *args: str) -> str:
     out = subprocess.run([maa, *args], capture_output=True, text=True, timeout=30)
     if out.returncode != 0:
@@ -72,10 +134,10 @@ def run_maa(maa: str, *args: str) -> str:
 def maa_cli_running() -> bool:
     try:
         if SYSTEM == "windows":
-            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq maa.exe", "/NH"], capture_output=True, text=True, timeout=15)
-            return "maa.exe" in out.stdout.lower()
-        out = subprocess.run(["pgrep", "-x", "maa"], capture_output=True, text=True, timeout=15)
-        return out.returncode == 0
+            out = subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True, timeout=15)
+            names = {line.split(",")[0].strip('"').lower() for line in out.stdout.splitlines() if line}
+            return bool(names & {"maa.exe", "maa-cli.exe"})
+        return any(subprocess.run(["pgrep", "-x", n], capture_output=True, timeout=15).returncode == 0 for n in ("maa", "maa-cli"))
     except Exception:
         return False
 
@@ -88,8 +150,8 @@ def png_size(data: bytes):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="ark-dsh MaaCore 只讀探測")
-    ap.add_argument("--maa", default="maa", help="maa-cli 執行檔（預設從 PATH 找）")
-    ap.add_argument("--adb-path", default="adb")
+    ap.add_argument("--maa", default="maa", help="maa-cli 執行檔；留預設時自動找 PATH 與 winget 安裝位置")
+    ap.add_argument("--adb-path", default="adb", help="adb 執行檔；留預設時自動找 PATH、MuMu、Android SDK")
     ap.add_argument("--adb-serial", default="127.0.0.1:16384")
     ap.add_argument("--adb-config", default="General", help="MaaCore 連線設定名稱（resource/config.json），MuMu 可試 General 或 MuMuEmulator12")
     ap.add_argument("--server", default="tw", choices=sorted(SERVER_TO_GLOBAL))
@@ -123,8 +185,23 @@ def main() -> int:
     report["verdict"]["no_concurrent_maa"] = True
 
     # 1. 位置
+    maa, maa_auto, maa_tried = resolve_tool(a.maa, "maa", maa_candidates)
+    adb, adb_auto, adb_tried = resolve_tool(a.adb_path, "adb", adb_candidates)
+    steps["tools"] = {"maa": maa, "maa_auto_detected": maa_auto, "maa_candidates": maa_tried,
+                      "adb": adb, "adb_auto_detected": adb_auto, "adb_candidates": adb_tried}
+    if adb and adb_auto and not shutil.which("adb"):
+        steps["tools"]["maa_cli_hint"] = (f"adb 不在 PATH：maa-cli 的 profile 也要設 [connection] adb_path = '{adb}'"
+                                          "（Windows 路徑用單引號），否則 ark_auto 會連不上")
+    if not maa:
+        report["errors"].append("找不到 maa-cli；請用 --maa 填完整路徑，或先 winget install --id MaaAssistantArknights.maa-cli -e")
+        report["verdict"]["tools_found"] = False
+        return finish(2)
+    if not adb:
+        report["errors"].append("找不到 adb（PATH、MuMu、Android SDK 都沒有）；請用 --adb-path 填完整路徑")
+        report["verdict"]["tools_found"] = False
+        return finish(2)
+    report["verdict"]["tools_found"] = True
     try:
-        maa = shutil.which(a.maa) or a.maa
         lib_dir = pathlib.Path(run_maa(maa, "dir", "library"))
         res_dir = pathlib.Path(run_maa(maa, "dir", "resource"))
         hot_dir = pathlib.Path(run_maa(maa, "dir", "hot-update"))
@@ -238,9 +315,9 @@ def main() -> int:
         lib.AsstSetInstanceOption(h, INSTANCE_OPTION_KILL_ADB_ON_EXIT, b"0")
         if a.touch_mode:
             lib.AsstSetInstanceOption(h, INSTANCE_OPTION_TOUCH_MODE, a.touch_mode.encode())
-        call_id = lib.AsstAsyncConnect(h, a.adb_path.encode(), a.adb_serial.encode(), a.adb_config.encode(), 1)
+        call_id = lib.AsstAsyncConnect(h, adb.encode(), a.adb_serial.encode(), a.adb_config.encode(), 1)
         connected = call_id != INVALID_ID and bool(lib.AsstConnected(h))
-        steps["connect"] = {"adb_path": a.adb_path, "serial": a.adb_serial, "config": a.adb_config,
+        steps["connect"] = {"adb_path": adb, "serial": a.adb_serial, "config": a.adb_config,
                             "call_id": call_id, "connected": connected,
                             "connection_info": [m["details"] for m in msgs if m["msg"] == 2][-5:]}
         report["verdict"]["connected"] = connected

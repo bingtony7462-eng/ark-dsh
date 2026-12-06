@@ -32,6 +32,8 @@ export declare class ArkDevice extends Service {
     /** 測試用：可注入替代後端或指定自動偵測平台。 */
     static overrides: Partial<Record<Kind, DeviceBackend>>;
     static platformOverride: NodeJS.Platform | null;
+    /** 測試用：取代 adb 候選路徑偵測。 */
+    static adbCandidates: (() => string[]) | null;
     static Config: z<ArkDeviceConfig>;
     readonly config: ArkDeviceConfig;
     constructor(ctx: Context, config: ArkDeviceConfig);

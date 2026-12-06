@@ -8,6 +8,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { AdbBackend, PlayCoverBackend, type DeviceBackend, type BackendProbe } from './backends.ts'
 import { Win32Backend, type Win32Config } from './win32.ts'
 import { checkPng } from '../shared/png.ts'
+import { extraAdbCandidates } from './adb-path.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
 import type { ConcreteRuntime } from '../ark-core/index.ts'
 
@@ -36,6 +37,8 @@ export class ArkDevice extends Service {
   /** 測試用：可注入替代後端或指定自動偵測平台。 */
   static overrides: Partial<Record<Kind, DeviceBackend>> = {}
   static platformOverride: NodeJS.Platform | null = null
+  /** 測試用：取代 adb 候選路徑偵測。 */
+  static adbCandidates: (() => string[]) | null = null
 
   static Config: z<ArkDeviceConfig> = z.object({
     backend: z.union(['auto', 'playcover', 'adb', 'win32'] as const).default('auto').description('auto = 跟隨 ark-core.runtime 或依系統自動偵測'),
@@ -70,6 +73,8 @@ export class ArkDevice extends Service {
     const adbCfg = {
       ...this.config.adb,
       serial: this.config.adb.serial || prefs.adbSerial || '',
+      // 只有使用預設 'adb' 時才自動找 MuMu / Android SDK 的 adb；使用者填了路徑就只用那一個。
+      fallbackPaths: this.config.adb.adbPath === 'adb' ? (ArkDevice.adbCandidates ?? extraAdbCandidates)() : [],
     }
     const w32Cfg: Win32Config = {
       windowTitles: (this.config.win32.windowTitles.length > 0 && (this.config.win32.windowTitles.length !== 2 || this.config.win32.windowTitles[0] !== '明日方舟' || this.config.win32.windowTitles[1] !== 'Arknights'))

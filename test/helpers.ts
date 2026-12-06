@@ -35,6 +35,8 @@ export interface Boot { ctx: Context; dataDir: string; call(name: string, args?:
 
 export async function boot(opts: { runtime?: 'auto' | 'adb' | 'playcover' | 'win32' | 'unset'; server?: 'cn' | 'tw' | 'global' | 'jp' | 'unset'; dataDir?: string; maaBin?: string; profile?: string; device?: Record<string, unknown>; guard?: Record<string, unknown> | false; auto?: Record<string, unknown> | false } = {}): Promise<Boot> {
   const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'ark-data-'))
+  // 測試不可撿到 CI 機器上真的 adb（GitHub runner 內建 Android SDK）。
+  device.ArkDevice.adbCandidates = () => []
   const ctx = new Context()
   ctx.plugin(SystemPrompt)
   ctx.plugin(ToolRegistry)

@@ -49,6 +49,8 @@ ark-auto 不點畫面、不用 `device_tap` / `device_swipe`；所有遊戲操�
 ### 開始用之前（一定要由「人」做）
 
 1. 先確認 `ark_status` 能截到有效畫面、`maa_probe` 顯示 `core_ready: true`，並用 `ark_configure` 設成 `server: tw`、`runtime: adb`、`adb_serial: 127.0.0.1:16384`（MuMu）。
+   - adb 不在 PATH 時，`ark-device` 會自動找 MuMu（`C:\Program Files\Netease\<MuMu 資料夾>\nx_main\adb.exe` 或 `shell\adb.exe`）與 Android SDK 的 adb；`ark_status` 的 `detail.adb_path` 會顯示實際用的路徑。
+   - **maa-cli 不會自動找 adb**：若 `ark_status` 出現 `maa_cli_hint`，請在 maa-cli 的 profile（`maa dir config` 底下 `profiles\default.toml`）設 `[connection]` 的 `adb_path = 'C:\Program Files\Netease\MuMuPlayer\nx_main\adb.exe'`。Windows 路徑要用**單引號**，TOML 的雙引號會把反斜線當跳脫字元。
 2. 第一次建議在 profile 的 `cordis.patch.yml` 把 ark-auto 設成 `dryRun: true`，叫 AI 跑一次 `ark_auto_daily`，看回傳的 argv 與 `task_file` 內容。dryRun 不需要武裝、不啟動任何程序。
 3. 確認沒問題後，**由你自己**在設定檔把 ark-guard 改成 `armed: true`（沒有任何工具能改這個值），並把 ark-auto 的 `dryRun` 改回 `false`：
 
@@ -173,6 +175,10 @@ P3「AI 自己打」會用獨立的 Python 橋接程式直接載入 maa-cli 已�
 python scripts\probe-maacore.py --adb-serial 127.0.0.1:16384
 ```
 
+maa-cli 和 adb 不在 PATH 時會自動找（winget 安裝的 `maa-cli.exe`、MuMu 的 `nx_main\adb.exe` / `shell\adb.exe`、Android SDK）。自動找不到再加 `--maa "<maa-cli.exe 完整路徑>"` 或 `--adb-path "<adb.exe 完整路徑>"`。
+
+2026-12-06 實機結果（Windows + MuMu + 台服）：MaaCore v6.23.1 與 maa-cli 一致、6 層資源含 `global/txwy` 全部載入、ADB `127.0.0.1:16384`（config `General`）連線成功、截圖 1280×720 非全黑、收到 9 筆回調、沒有啟動任何任務，11 項全部通過。
+
 報告寫到同一個 `acceptance` 資料夾（`probe-maacore-<時間>.json`、`.png`、回調訊息 `.jsonl`）。`ok: true` 才代表這條路在你的電腦上可行。
 
 ### Windows + 官方 PC 客戶端（台服 GRYPHLINK 啟動器）注意事項
@@ -243,6 +249,7 @@ python scripts\probe-maacore.py --adb-serial 127.0.0.1:16384
 
 ## 更新紀錄
 
+- **1.1.2**：`ark-device` 的 adb 不在 PATH 時自動找 MuMu（`nx_main` / `shell`）與 Android SDK 的 adb，並提示 maa-cli profile 也要設 `adb_path`；`scripts/probe-maacore.py` 自動找 winget 安裝的 maa-cli 與 MuMu 的 adb，執行中偵測同時涵蓋 `maa.exe` 與 `maa-cli.exe`；新增 P3 MaaCore 橋接設計草案（`docs/p3-maacore-bridge.md`）。
 - **1.1.1**：修正插件卸載 / dsh 結束時 maa-cli 不會停止的問題（孤兒程序）；執行類工具改為預設背景執行，並在 DSH 提供 `ctx.jobs` 時登記為背景工作（完成自動通知）；任務檔改為通過 ark-guard 授權後才寫出；新增跨平台程序樹終止測試與 GitHub Actions CI（ubuntu / macOS / Windows）。
 - **1.1.0**：新增 ark-guard 實作（武裝、碎石 0、理智藥帳本、熔斷、approval→ask、未宣告工具拒絕）與 ark-auto（daily / fight / copilot / startup / task / stop / status）；`maa fight` 參數支援 `--series` 與 `-D`；新增整棵程序樹終止的子程序執行器。
 - 0.1.5：copilot 改走 `maa run` 任務檔，頂層 `client_type` 讓台服載入 txwy 資源。
