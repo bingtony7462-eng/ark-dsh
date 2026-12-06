@@ -99,6 +99,7 @@ const remoteOutput = {
     endpoint: { type: 'string' },
     stage: { type: 'string' },
     keyword: nullableString,
+    level_keyword: nullableString,
     matches: { type: 'array', items: remoteMatchSchema },
     scanned: { type: 'object', additionalProperties: true },
     total_available: nullableNumber,
@@ -222,23 +223,25 @@ export function apply(ctx: Context) {
   // 詳細探測紀錄見 docs/copilot-search-probe.md；任何失敗都回 todo:true，不吞錯、不編資料。
   ctx.effect(() => registerArkTool(ctx, { module: 'ark-guide', tier: 'query' }, defineTool({
     name: 'guide_search_remote',
-    description: '遠端作業檢索（prts.maa.plus）：分頁掃描最近作業、在客戶端用 stage_name 過濾（站方沒有關卡篩選端點），可寫本地 guides 快取。只送 page/limit，不送 box/log。逾時 8 秒。',
+    description: '遠端作業檢索（prts.maa.plus）：可用 `level_keyword` 讓站方做伺服器端關卡篩選（如 easy_13-19／tough_13-19，一頁抓完），或用 `stage` 在客戶端用 stage_name 過濾（站方沒有通用的 stage 篩選），可寫本地 guides 快取。只送 page/limit/level_keyword，不送 box/log。逾時 8 秒。',
     parameters: {
-      stage: { type: 'string', description: '關卡名稱（比對作業的 stage_name，例如 "1-7"、"CE-5"）' },
+      stage: { type: 'string', description: '關卡名稱（比對作業的 stage_name，例如 "1-7"、"CE-5"）；與 level_keyword 至少給一個' },
+      level_keyword: { type: 'string', description: '選填：站方伺服器端篩選，直接透傳 `level_keyword`（例如 "easy_13-19"、"tough_13-19"）；有給時預設一頁抓完（每頁 100、上限 200 筆）' },
       keyword: { type: 'string', description: '選填：再用關鍵字比對標題／上傳者' },
-      limit: { type: 'number', description: '最多回傳幾筆（預設 20，上限 50）' },
-      max_pages: { type: 'number', description: '最多掃幾頁（預設 4，上限 20）；每頁預設 50 筆' },
-      page_size: { type: 'number', description: '每頁筆數（預設 50，上限 100）' },
+      limit: { type: 'number', description: '最多回傳幾筆（一般模式預設 20／上限 50；level_keyword 模式預設 200／上限 200）' },
+      max_pages: { type: 'number', description: '最多掃幾頁（一般預設 4；level_keyword 模式預設 1；上限 20）' },
+      page_size: { type: 'number', description: '每頁筆數（一般預設 50；level_keyword 模式預設 100；上限 100）' },
       cache: { type: 'boolean', description: '是否讀寫本地快取（預設 true）；false = 強制重抓且不寫檔' },
       cache_ttl_ms: { type: 'number', description: '快取有效期（毫秒，預設 6 小時）' },
     },
     output: { schema: remoteOutput, render: jsonRender },
     async execute(args) {
-      const stage = args.stage?.trim()
-      if (!stage) return reply({ ok: false, todo: false, reason: '請給 stage（例如 "1-7"）；站方沒有全站搜尋，必須用關卡過濾' })
+      const stage = args.stage?.trim() ?? ''
+      const levelKeyword = args.level_keyword?.trim() || null
+      if (!stage && !levelKeyword) return reply({ ok: false, todo: false, reason: '請給 stage（例如 "1-7"）或 level_keyword（例如 "easy_13-19"）' })
       const keyword = args.keyword?.trim() || null
       const dir = join(ctx.ark.config.dataDir, 'guides')
-      const file = cacheFileName(stage, keyword)
+      const file = cacheFileName(stage, keyword, levelKeyword)
       const cacheOn = args.cache !== false
       const ttl = Math.max(0, Math.min(7 * 24 * 3600 * 1000, Math.trunc(args.cache_ttl_ms ?? 6 * 3600 * 1000)))
 
@@ -247,7 +250,7 @@ export function apply(ctx: Context) {
         if (cached) {
           return reply({
             ok: true, todo: false, reason: null, cached: true,
-            endpoint: cached.meta.endpoint, stage, keyword: cached.meta.keyword,
+            endpoint: cached.meta.endpoint, stage, keyword: cached.meta.keyword, level_keyword: cached.meta.level_keyword,
             matches: cached.meta.matches,
             scanned: { pages: 0, items: 0, stopped_by: 'cache' },
             total_available: cached.meta.total_available,
@@ -260,6 +263,7 @@ export function apply(ctx: Context) {
 
       const result = await searchRemoteGuides({
         stage,
+        levelKeyword: levelKeyword ?? undefined,
         keyword: keyword ?? undefined,
         limit: args.limit,
         maxPages: args.max_pages,

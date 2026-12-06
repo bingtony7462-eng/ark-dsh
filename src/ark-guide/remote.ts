@@ -41,6 +41,8 @@ export interface RemoteSearchResult {
   endpoint: string
   stage: string
   keyword: string | null
+  /** 站方支援的伺服器端關卡篩選（如 easy_13-19）；有給就不必掃多頁。 */
+  level_keyword: string | null
   matches: RemoteMatch[]
   scanned: { pages: number; items: number; stopped_by: 'limit' | 'pages' | 'no_more' }
   total_available: number | null
@@ -49,8 +51,10 @@ export interface RemoteSearchResult {
 }
 
 export interface RemoteSearchOptions {
-  stage: string
+  stage?: string
   keyword?: string
+  /** 直接透傳到 `/copilot/query?level_keyword=…`；站方會做伺服器端過濾。 */
+  levelKeyword?: string
   limit?: number
   maxPages?: number
   pageSize?: number
@@ -100,16 +104,21 @@ export async function searchRemoteGuides(opts: RemoteSearchOptions): Promise<Rem
   const endpoint = `${base}/copilot/query`
   const stage = (opts.stage ?? '').trim()
   const keyword = opts.keyword?.trim() || null
-  const limit = Math.max(1, Math.min(50, Math.trunc(opts.limit ?? 20)))
-  const maxPages = Math.max(1, Math.min(20, Math.trunc(opts.maxPages ?? DEFAULT_MAX_PAGES)))
-  const pageSize = Math.max(1, Math.min(100, Math.trunc(opts.pageSize ?? DEFAULT_PAGE_SIZE)))
+  const levelKeyword = opts.levelKeyword?.trim() || null
+  const hasLevelFilter = levelKeyword !== null
+  // 有 level_keyword 時站方已伺服器端篩選：一頁就足以拿全部命中（仍保留 max_pages 上限給人覆寫）。
+  const limit = hasLevelFilter
+    ? Math.max(1, Math.min(200, Math.trunc(opts.limit ?? 200)))
+    : Math.max(1, Math.min(50, Math.trunc(opts.limit ?? 20)))
+  const maxPages = Math.max(1, Math.min(20, Math.trunc(opts.maxPages ?? (hasLevelFilter ? 1 : DEFAULT_MAX_PAGES))))
+  const pageSize = Math.max(1, Math.min(100, Math.trunc(opts.pageSize ?? (hasLevelFilter ? 100 : DEFAULT_PAGE_SIZE))))
   const timeoutMs = Math.max(1000, Math.min(30_000, Math.trunc(opts.timeoutMs ?? REMOTE_TIMEOUT_MS)))
   const fetcher: FetchLike = opts.fetcher ?? REMOTE_OVERRIDES.fetch ?? ((url, init) => fetch(url, init))
   const fetchedAt = new Date().toISOString()
-  const baseResult = { endpoint, stage, keyword, matches: [] as RemoteMatch[], total_available: null as number | null, fetched_at: fetchedAt }
+  const baseResult = { endpoint, stage, keyword, level_keyword: levelKeyword, matches: [] as RemoteMatch[], total_available: null as number | null, fetched_at: fetchedAt }
 
-  if (!stage) {
-    return { ok: false, todo: false, reason: '請給 stage（例如 "1-7"）；站方沒有全站搜尋，必須用關卡過濾', ...baseResult, scanned: { pages: 0, items: 0, stopped_by: 'pages' }, note: null }
+  if (!stage && !hasLevelFilter) {
+    return { ok: false, todo: false, reason: '請給 stage（例如 "1-7"）或 level_keyword（例如 "easy_13-19"）；站方沒有全站搜尋', ...baseResult, scanned: { pages: 0, items: 0, stopped_by: 'pages' }, note: null }
   }
 
   const matches: RemoteMatch[] = []
@@ -119,7 +128,7 @@ export async function searchRemoteGuides(opts: RemoteSearchOptions): Promise<Rem
   let stoppedBy: RemoteSearchResult['scanned']['stopped_by'] = 'pages'
 
   for (let page = 1; page <= maxPages; page++) {
-    const url = `${endpoint}?page=${page}&limit=${pageSize}`
+    const url = `${endpoint}?page=${page}&limit=${pageSize}${levelKeyword ? `&level_keyword=${encodeURIComponent(levelKeyword)}` : ''}`
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     let text: string
@@ -152,7 +161,7 @@ export async function searchRemoteGuides(opts: RemoteSearchOptions): Promise<Rem
       items += 1
       const item = parseItem(raw)
       if (!item) continue
-      if (norm(item.stage_name) !== norm(stage)) continue
+      if (stage && norm(item.stage_name) !== norm(stage)) continue
       if (keyword) {
         const hay = [item.title ?? '', item.stage_name, item.uploader ?? ''].join(' ').toLowerCase()
         if (!hay.includes(keyword.toLowerCase())) continue
@@ -173,7 +182,9 @@ export async function searchRemoteGuides(opts: RemoteSearchOptions): Promise<Rem
     matches,
     total_available: total,
     scanned: { pages, items, stopped_by: stoppedBy },
-    note: `站方沒有關卡篩選端點（stage 參數會被忽略）；本結果只掃了最近 ${pages} 頁 / ${items} 筆（全站 ${total ?? '?'} 筆），沒有命中的舊作業不會出現。`,
+    note: levelKeyword
+      ? `站方已用 level_keyword=${levelKeyword} 做伺服器端篩選；本次抓了 ${pages} 頁 / ${items} 筆（全站 ${total ?? '?'} 筆）${stage ? `，再於客戶端用 stage_name=${stage} 過濾` : ''}。`
+      : `站方沒有關卡篩選端點（stage 參數會被忽略）；本結果只掃了最近 ${pages} 頁 / ${items} 筆（全站 ${total ?? '?'} 筆），沒有命中的舊作業不會出現。`,
   }
 }
 
@@ -183,6 +194,7 @@ export interface RemoteCacheMeta {
   endpoint: string
   stage: string
   keyword: string | null
+  level_keyword: string | null
   fetched_at: string
   scanned: RemoteSearchResult['scanned']
   total_available: number | null
@@ -195,9 +207,10 @@ export interface RemoteCacheFile {
   meta: RemoteCacheMeta
 }
 
-export function cacheFileName(stage: string, keyword: string | null): string {
-  const slug = stage.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'stage'
-  const hash = createHash('sha1').update(`${stage.trim()}|${keyword ?? ''}`).digest('hex').slice(0, 8)
+export function cacheFileName(stage: string, keyword: string | null, levelKeyword: string | null = null): string {
+  const slugBase = `${stage.trim()}${levelKeyword ? `-${levelKeyword.trim()}` : ''}`
+  const slug = slugBase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'stage'
+  const hash = createHash('sha1').update(`${stage.trim()}|${keyword ?? ''}|${levelKeyword ?? ''}`).digest('hex').slice(0, 8)
   return `remote-${slug}-${hash}.json`
 }
 
@@ -226,6 +239,7 @@ export function writeRemoteCache(dir: string, fileName: string, result: RemoteSe
       endpoint: result.endpoint,
       stage: result.stage,
       keyword: result.keyword,
+      level_keyword: result.level_keyword,
       fetched_at: result.fetched_at,
       scanned: result.scanned,
       total_available: result.total_available,

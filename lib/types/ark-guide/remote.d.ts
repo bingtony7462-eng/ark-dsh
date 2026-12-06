@@ -32,6 +32,8 @@ export interface RemoteSearchResult {
     endpoint: string;
     stage: string;
     keyword: string | null;
+    /** 站方支援的伺服器端關卡篩選（如 easy_13-19）；有給就不必掃多頁。 */
+    level_keyword: string | null;
     matches: RemoteMatch[];
     scanned: {
         pages: number;
@@ -43,8 +45,10 @@ export interface RemoteSearchResult {
     fetched_at: string;
 }
 export interface RemoteSearchOptions {
-    stage: string;
+    stage?: string;
     keyword?: string;
+    /** 直接透傳到 `/copilot/query?level_keyword=…`；站方會做伺服器端過濾。 */
+    levelKeyword?: string;
     limit?: number;
     maxPages?: number;
     pageSize?: number;
@@ -58,6 +62,7 @@ export interface RemoteCacheMeta {
     endpoint: string;
     stage: string;
     keyword: string | null;
+    level_keyword: string | null;
     fetched_at: string;
     scanned: RemoteSearchResult['scanned'];
     total_available: number | null;
@@ -68,7 +73,7 @@ export interface RemoteCacheFile {
     entries: GuideEntry[];
     meta: RemoteCacheMeta;
 }
-export declare function cacheFileName(stage: string, keyword: string | null): string;
+export declare function cacheFileName(stage: string, keyword: string | null, levelKeyword?: string | null): string;
 export declare function toGuideEntries(result: RemoteSearchResult): GuideEntry[];
 export declare function writeRemoteCache(dir: string, fileName: string, result: RemoteSearchResult, entries: GuideEntry[]): string;
 export declare function readRemoteCache(file: string, ttlMs: number, now?: number): {

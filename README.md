@@ -31,14 +31,14 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 | ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`/`maa_startup`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile；`maa_copilot` 預設先跑 preflight，不可執行回 `status=blocked` 且不 spawn，`skip_preflight:true` 可繞過並記 `skipped_preflight`） |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
 | ark-auto | v1.1 | 日常一條龍（7 工具）：`ark_auto_status`（query）、`ark_auto_daily`/`ark_auto_fight`/`ark_auto_copilot`/`ark_auto_startup`/`ark_auto_task`（action）、`ark_auto_stop`（configure）；經 maa-cli 子程序，dryRun 可先看 argv |
-| ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
-| ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率；企鵝物流 CN 統計當 TW 參考） |
+| ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：`level_keyword` 伺服器端篩選／分頁掃描＋客戶端關卡過濾＋本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
+| ark-box | P2 Phase A | `box_import`（configure）、`box_query`（query）、`box_find_substitute`（query，材料刷取效率）、`guide_box_build`（action，一鍵 OperBox→box：跑 maa run、解析 asst.log 的 OperBoxInfo 後匯入） |
 | ark-copilot | P2 Phase B | copilot_validate / copilot_dry_run / copilot_diagnose（tier=query；只校驗、計算、歸因，**不執行、不呼叫 MAA**） |
 | ark-copilot-preflight | v1.2 | `copilot_preflight`（tier=query）：作業 + box 的可執行性預檢（MMECH/MMISS/MZERO/MDATA/練度/UNKNOWN_CAP），只讀不算、不 spawn |
 | ark-planner | P2 Phase C | `ark_record_stage`（configure：關卡狀態寫入 store）、`ark_list_stages`（query）、`ark_next_stage`（query：透明可解釋的下一關建議；無資料回 todo） |
 | ark-strategy | P3 | 佔位 |
 
-對外註冊三十個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_preflight`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`、`ark_auto_status`、`ark_auto_daily`、`ark_auto_fight`、`ark_auto_copilot`、`ark_auto_startup`、`ark_auto_task`、`ark_auto_stop`。
+對外註冊三十一個工具：`ark_status`、`ark_configure`、`ark_record_stage`、`ark_list_stages`、`ark_next_stage`、`ark_screenshot`、`maa_probe`、`guide_search`、`guide_import`、`guide_fetch_bili`、`guide_box_build`、`box_import`、`box_query`、`box_find_substitute`、`copilot_validate`、`copilot_dry_run`、`copilot_preflight`、`copilot_diagnose`、`guide_search_remote`、`maa_fight`、`maa_copilot`、`maa_startup`、`device_tap`、`device_swipe`、`ark_auto_status`、`ark_auto_daily`、`ark_auto_fight`、`ark_auto_copilot`、`ark_auto_startup`、`ark_auto_task`、`ark_auto_stop`。
 `query`／`configure` 類未武裝可用；`action`（maa_fight、maa_copilot、maa_startup、ark_auto_daily/fight/copilot/startup/task）與 `approval`（device_tap、device_swipe）**未武裝一律 deny**，
 武裝後 action 放行、approval 還要人工批准（沒有 approval 服務時 fail-closed）。`ark_auto_*` 與 `maa_*` 的分工見下方「ark-auto 與 maa_* 的分工」。
 
@@ -88,8 +88,9 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 
 因此工具做成「分頁掃描（預設 4 頁 × 50 筆）→ 客戶端用 `content.stage_name` 過濾 → 可寫本地快取」，
 並且**誠實回報掃描範圍**：輸出一定帶 `scanned`（頁數/筆數/停止原因）、`total_available`、`note`（只掃最近 N 筆，舊作業不會出現）。
+- **`level_keyword`（v1.3.0）**：站方 `GET /copilot/query?level_keyword=<stage_name>` 支援伺服器端篩選（實測 `easy_13-19`→2 筆、`tough_13-19`→81 筆，回傳的 `stage_name` 全符合）。有給時預設**一頁抓完**（每頁 100、上限 200 筆），不需要掃多頁；`stage` 仍保留客戶端過濾能力。
 - 固定 8 秒逾時；逾時／非 200／壞 JSON 一律 `{ ok:false, todo:true, reason }`，不吞錯、不編資料。
-- 只送 `page` / `limit`，**不送 box/log 等使用者資料**。
+- 只送 `page` / `limit` / `level_keyword`，**不送 box/log 等使用者資料**。
 - 結果寫入 `dataDir/guides/remote-<stage>-<hash>.json`（同一鍵覆寫同一檔、預設 6 小時 TTL；可被本地 `guide_search` 離線檢索）；
   `cache:false` 可強制重抓且不寫檔。
 - 探測腳本：`scripts/probe-copilot-search.mjs`、`scripts/probe-copilot-query-params.mjs`（只做 GET、可重複執行、輸出 JSON）。
@@ -302,7 +303,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v1.2：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto + preflight，Windows / Node 24 實測）
 
-`npm test`：213 項 — 213 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
+`npm test`：221 項 — 221 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
 
 - `test/ark-auto.test.ts`（21 項）：dryRun 不 spawn、未武裝 deny、紅線（stone=1）、task 白名單/拒絕未知任務、Summary 解析（stars/goal 不臆測）、背景執行/停止/逾時、工具面 7 個 ark_auto_* 且不註冊 ark_guard_*。
 - `test/fight.test.ts`（3 項）與 `test/copilot.test.ts`（4 項）：client-type 推導/fail-fast、profile 預檢、copilot 任務檔+SHA-256 釘住。
@@ -314,11 +315,12 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 - `test/p3-guide-bili.test.ts`（8 項）：desc 抽碼、置頂評論抽碼、去重、412 風控、-352/12002 風控、非 bilibili 主機零請求、中文標點、無碼 hint、工具層未武裝可用且 tier=query。**測試全程注入 fetcher，不打真網路。**
 
-- `test/p3-execution.test.ts`（14 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約。**全部注入 fake runner，不 spawn maa-cli／adb。**
+- `test/p3-execution.test.ts`（18 項）：未武裝時 maa_fight／maa_copilot／device_tap／device_swipe 全部 deny（`[ark-guard:not-armed]`）且 runner 零呼叫；武裝後 maa_fight 放行並組出 argv、medicine 進帳本；stone>0 deny；medicine 超上限 deny；approval 回 ask 且無 approval 服務時 fail-closed；win32 明確拒絕；copilot JSON 落地成檔、純數字 id 轉 prts://、舊 maa:// 標 deprecated_format、其他 scheme 拒絕；fight 位置參數＋`-a`/`-p`、省略 stage 不打位置參數、profile 缺失提示 `maa init -n`、`deriveRoutes` 不再 fallback `maa run`；argv 組裝與邊界；tier 契約；**preflight gate 四條**（blocked 0 spawn、可執行、skip_preflight、dry_run）。**全部注入 fake runner，不 spawn maa-cli／adb。**
 
 - `test/p2-box-farm.test.ts`（11 項）：每理智產出排序、低樣本降權另列、apCost=0/缺關卡排除、材料解析（id/名稱/別名/歧義/找不到）、未武裝可呼叫、CN/TW data_source 與 note 一定出現、逾時/400/壞 JSON 都回 todo、快取命中不重抓＋refresh 強制重抓、只做 GET 不含使用者資料、schema 校驗。
 
-- `test/p2-remote-guide.test.ts`（9 項）：遠端分頁掃描＋客戶端 stage 過濾、請求只帶 page/limit、逾時／4xx／壞 JSON 三種失敗都回 todo、無命中回空並說明掃描量、快取命中不重抓、cache=false 不寫檔不堆檔、失敗不寫快取、tier=query 與 schema 校驗。**測試全程注入 fetcher，不打真網路。**
+- `test/p2-remote-guide.test.ts`（12 項）：遠端分頁掃描＋客戶端 stage 過濾、請求只帶 page/limit、`level_keyword` 直通（伺服器端篩選、一頁抓完、可與 stage 並用）、逾時／4xx／壞 JSON 三種失敗都回 todo、無命中回空並說明掃描量、快取命中不重抓、cache=false 不寫檔不堆檔、失敗不寫快取、tier=query 與 schema 校驗。**測試全程注入 fetcher，不打真網路。**
+- `test/guide-box-build.test.ts`（5 項）：OperBoxInfo 取最新一筆、own 帶練度／all 只補 own=false、maa run 任務檔（client_type 由 server 推導）、失敗提示主畫面且不改 box、未武裝 deny 不 spawn。
 
 - `test/p2-copilot.test.ts`（10 項）：copilot 三工具未武裝可呼叫、校驗不改資料、dry-run 摘要與 box 比對、JSONL/文字 log 歸因排序、缺 log 回 todo、參數 schema 校驗、原始碼不呼叫外部程序。
 - `test/temp-cleanup.test.ts`（2 項）：boot 建的 dataDir 在 dispose 後消失；沙箱 TEMP 內跑一輪 boot+dispose 不留任何 ark-* 殘留。
@@ -328,8 +330,23 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 - Windows 相關：`selectWindow` 佔位窗、`PS_SCAN/PS_CAPTURE` UTF-8、非管理員提示、`exec.run` 同步拋錯不踩 TDZ。
 - 假 adb / 假 maa 是 `test/fixtures/*.mjs`（Node 替身，零網路、不碰真機），透過 `src/shared/command.ts` 以 `node + 腳本` spawn。
 
+## copilot preflight 驗收（v1.2.1）
+
+`copilot_preflight`（tier=query）與 `maa_copilot` 的預設 gate 是同一套純函式判定；驗收口徑：
+
+- **blocked 時**：`status:"blocked"`、`attempted:false`、`argv:null`、`exit_code:null`、`timed_out:null`、`stdout_tail`/`stderr_tail:null`；`preflight:{runnable:false,reasons:[{rule,oper,elite,level,message}],stats,skipped_unknown_cap}`。**maa 不會 spawn**（注入 runner 的呼叫次數為 0），任務檔也不會寫出。
+- **可執行時**：`status:"ok"`、`attempted:true`、`preflight.runnable:true`，`argv`/`exit_code` 照常。
+- **逃生口**：`skip_preflight:true` 會繞過 gate 並在結果標 `skipped_preflight:true`（可追溯），此時才可能 spawn；`dry_run:true` 會先跑 preflight 但不因不可執行而拒絕（結果仍帶 `preflight.runnable:false`）。
+- **測試（`test/p3-execution.test.ts` 四條）**：
+  1. `P3 maa_copilot：preflight 不可執行時直接拒絕（status=blocked、attempted=false、不 spawn）` → 斷言 `maa.calls.length === 0`、`exit_code === null`、`reason` 帶人話。
+  2. `P3 maa_copilot：preflight 可執行 → 照常 spawn，結果附 preflight` → `calls.length === 1`、`preflight.runnable === true`。
+  3. `P3 maa_copilot：skip_preflight 逃生口可繞過，並記 skipped_preflight` → `skipped_preflight === true`、`preflight === null`。
+  4. `P3 maa_copilot：dry_run 仍先 preflight，但不可執行也照跑（附 preflight 結果）` → `dry_run === true`、`preflight.runnable === false`、argv 結尾 `--dry-run`。
+- **對照證據（同一個不可執行 fixture）**：舊行為／走逃生口（`skip_preflight:true`）→ `maa.calls.length === 1`（會 spawn 才失敗）；新預設 gate → `maa.calls.length === 0`（spawn 前就 blocked）。兩者都在上面的測試裡釘住。
+
 ## 更新紀錄
 
+- **1.3.0**：`guide_search_remote` 新增 `level_keyword`（伺服器端篩選、一頁抓完）；新增 `guide_box_build`（tier=action，一鍵 OperBox→box：maa run＋asst.log 解析＋匯入）；補 copilot preflight 驗收段。
 - **1.2.1**：`own`/`owned` 別名正規化（兩欄都缺回明確錯誤，不再假 MMISS）；`maa_copilot` 預設先跑 preflight，不可執行回 `status=blocked`／`attempted=false` 且不 spawn，`skip_preflight` 逃生口會記 `skipped_preflight`；失敗訊息改成人話（實際練度＋門檻＋建議）。
 - **1.2.0**：新增 `ark-copilot-preflight` 模組與 `copilot_preflight`（tier=query）——把線下驗過的 copilot 可執行性判定正式化（caps、合法精英化、核心加嚴、替補豁免、UNKNOWN_CAP 分層、key_source）。
 - **1.1.1**：修正插件卸載 / dsh 結束時 maa-cli 不會停止的問題（孤兒程序）；執行類工具改為預設背景執行，並在 DSH 提供 `ctx.jobs` 時登記為背景工作（完成自動通知）；任務檔改為通過 ark-guard 授權後才寫出；新增跨平台程序樹終止測試與 GitHub Actions CI（ubuntu / macOS / Windows）。

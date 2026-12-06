@@ -164,8 +164,56 @@ test('L2 工具：tier=query、未武裝可呼叫、參數型別錯誤被 schema
     const noStage = await b.call('guide_search_remote', {})
     assert.equal(noStage.isError, false)
     assert.equal((noStage.value as any).ok, false)
-    assert.match((noStage.value as any).reason, /請給 stage/)
+    assert.match((noStage.value as any).reason, /請給 stage.*level_keyword/)
   } finally {
+    await b.dispose()
+  }
+})
+
+test('level_keyword 直通：伺服器端篩選、預設一頁抓完，不再掃多頁', async () => {
+  const fake = fetcherOf(() => resp(200, page([
+    item(21, 'easy_13-19', '簡單'), item(22, 'easy_13-19', '更簡單'),
+  ], { total: 2, hasNext: false })))
+  const r = await searchRemoteGuides({ levelKeyword: 'easy_13-19', fetcher: fake.fn })
+  assert.equal(r.ok, true)
+  assert.equal(r.matches.length, 2)
+  assert.equal(r.stage, '')
+  assert.equal(r.level_keyword, 'easy_13-19')
+  assert.equal(r.scanned.pages, 1, '有 level_keyword 時預設只抓一頁')
+  assert.match(fake.urls[0]!, /level_keyword=easy_13-19/)
+  assert.match(fake.urls[0]!, /limit=100/)
+  assert.match(r.note!, /伺服器端篩選/)
+})
+
+test('level_keyword 可與 stage 客戶端過濾並用', async () => {
+  const fake = fetcherOf(() => resp(200, page([
+    item(31, 'easy_13-19', 'A'), item(32, 'other', 'B'),
+  ], { total: 2, hasNext: false })))
+  const r = await searchRemoteGuides({ stage: 'easy_13-19', levelKeyword: 'easy_13-19', fetcher: fake.fn })
+  assert.deepEqual(r.matches.map(m => m.id), [31])
+  assert.match(r.note!, /客戶端用 stage_name=easy_13-19 過濾/)
+})
+
+test('L2 工具：level_keyword 免 stage，回 2 筆並寫快取；第二次命中快取', async () => {
+  const fake = fetcherOf(() => resp(200, page([
+    item(41, 'easy_13-19', '一'), item(42, 'easy_13-19', '二'),
+  ], { total: 2, hasNext: false })))
+  REMOTE_OVERRIDES.fetch = fake.fn
+  const b = await boot({ runtime: 'unset', guard: {} })
+  try {
+    const r1 = await b.call('guide_search_remote', { level_keyword: 'easy_13-19' })
+    const v1 = r1.value as any
+    assert.equal(v1.ok, true)
+    assert.equal(v1.matches.length, 2)
+    assert.equal(v1.stage, '')
+    assert.equal(v1.level_keyword, 'easy_13-19')
+    assert.equal(v1.matches.every((m: any) => m.stage_name === 'easy_13-19'), true)
+    assert.equal(fake.urls.length, 1)
+    const r2 = await b.call('guide_search_remote', { level_keyword: 'easy_13-19' })
+    assert.equal((r2.value as any).cached, true)
+    assert.equal(fake.urls.length, 1)
+  } finally {
+    delete REMOTE_OVERRIDES.fetch
     await b.dispose()
   }
 })
