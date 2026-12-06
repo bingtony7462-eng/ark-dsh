@@ -11,7 +11,9 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { runCommand } from '../shared/command.ts'
 import { fightArgv, inspectProfile, resolveClientType, type FightRequest } from './fight.ts'
-import { prepareCopilot, prepareCopilotRun, verifyPinnedCopilot, type CopilotRequest, type CopilotPlan } from './copilot.ts'
+import { prepareCopilot, prepareCopilotRun, verifyPinnedCopilot, loadCopilotDocument, type CopilotRequest, type CopilotPlan } from './copilot.ts'
+import { evaluateCopilotPreflight } from '../ark-copilot-preflight/rules.ts'
+import type { BoxRoster } from '../ark-box/roster.ts'
 import { parseHelpCommands, parseVersions, deriveRoutes, executionPath } from './probe.ts'
 import { buildFightArgs, buildStartupArgs, clientTypeForServer, runMaaCommand } from './execute.ts'
 import { jsonRender, openObject, asJson, registerArkTool } from '../shared/tool-helpers.ts'
@@ -291,12 +293,13 @@ export const toolsPlugin = {
 
     ctx.effect(() => registerArkTool(ctx, { module: 'ark-maa', tier: 'action' }, defineTool({
       name: 'maa_copilot',
-      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。maa-cli 的 copilot 子命令不吃 --client-type，所以改走 `maa run <任務檔>`，任務檔頂層寫 client_type。輸入接受 prts://<id>、純數字 id、舊 maa://<id>（標 deprecated_format）、JSON 字串、本機 .json 絕對路徑；作業以 SHA-256 釘成本地副本再執行。只支援一般作業（type=Copilot）。',
+      description: '用 Copilot 作業跑關卡（只支援 adb；未武裝時 ark-guard 會 deny）。maa-cli 的 copilot 子命令不吃 --client-type，所以改走 `maa run <任務檔>`，任務檔頂層寫 client_type。輸入接受 prts://<id>、純數字 id、舊 maa://<id>（標 deprecated_format）、JSON 字串、本機 .json 絕對路徑；作業以 SHA-256 釘成本地副本再執行。**執行前預設先跑 copilot preflight**（有 box 資料時），不可執行就直接拒絕、不 spawn；dry_run 仍會附 preflight 資訊；真的要用 `skip_preflight: true` 才能繞過（結果會記 skipped_preflight）。只支援一般作業（type=Copilot）。',
       parameters: {
         copilot: { type: 'string', description: '作業 id（"12345"）、prts://<id>、舊 maa://<id>、JSON 字串、或本機 .json 絕對路徑；作業集 prts://s<id> 暫不支援' },
         formation: { type: 'boolean', description: '是否讓 MAA 自動編隊（formation，預設 false＝用你自己編好的隊）' },
         loop_times: { type: 'number', description: '同一份作業重複幾次（1~99，預設 1）' },
-        dry_run: { type: 'boolean', description: '只解析任務檔與 argv、不連遊戲（maa run --dry-run）；用來驗證作業/任務檔能不能被 MAA 接受' },
+        dry_run: { type: 'boolean', description: '只解析任務檔與 argv、不連遊戲（maa run --dry-run）；用來驗證作業/任務檔能不能被 MAA 接受。仍會先跑 preflight 並附結果，但不會因 preflight 失敗而拒絕' },
+        skip_preflight: { type: 'boolean', description: '選填：true = 跳過 copilot preflight（逃生口；結果會標 skipped_preflight:true，可追溯）' },
       },
       output: { schema: openObject, render: jsonRender },
       async execute(args, exec) {
@@ -311,6 +314,53 @@ export const toolsPlugin = {
         if (prof.error) return asJson({ ok: false, todo: false, reason: prof.error, hint: `用執行 dsh 的帳號執行：maa init -n ${prof.name}（不要加 --force）` })
         const ct = clientTypeForServer(ctx.ark.effectiveSettings().server, ctx.arkMaa.config.clientType)
         if ('error' in ct) return asJson({ ok: false, todo: true, reason: ct.error, server: ctx.ark.effectiveSettings().server })
+
+        const dryRun = args.dry_run === true
+        const skipPreflight = args.skip_preflight === true
+        const loaded = await loadCopilotDocument(input)
+        if (loaded.ok !== true) {
+          return asJson({
+            ok: false, todo: false, status: 'blocked', attempted: false, reason: loaded.error, hint: loaded.hint,
+            preflight: null, runtime, argv: null, address: pf.address, profile: prof.name, client_type: ct.client_type,
+            exit_code: null, timed_out: null, stdout_tail: null, stderr_tail: null,
+          })
+        }
+
+        let preflightResult: Record<string, unknown> | null = null
+        if (!skipPreflight) {
+          const roster = ctx.ark.store.getKv<BoxRoster>('ark.box.roster') ?? null
+          if (!roster) {
+            preflightResult = { checked: false, runnable: null, reasons: [], note: 'ArkStore 內沒有 box 資料（可用 box_import 匯入）；本次無法預檢，照常執行' }
+          } else {
+            const pfCheck = evaluateCopilotPreflight({ doc: loaded.doc, roster })
+            if (pfCheck.ok !== true) {
+              return asJson({
+                ok: false, todo: false, status: 'blocked', attempted: false, reason: pfCheck.reason,
+                preflight: { checked: false, runnable: false, reasons: [] },
+                hint: 'box 資料格式有問題（缺少 owned/own 或欄位不合法）；請先重新匯入乾淨的 box',
+                runtime, argv: null, address: pf.address, profile: prof.name, client_type: ct.client_type,
+                exit_code: null, timed_out: null, stdout_tail: null, stderr_tail: null,
+              })
+            }
+            preflightResult = {
+              checked: true, runnable: pfCheck.runnable, reasons: pfCheck.reasons,
+              stats: pfCheck.stats, skipped_unknown_cap: pfCheck.skipped_unknown_cap,
+            }
+            if (!pfCheck.runnable && !dryRun) {
+              const messages = pfCheck.reasons.map(r => r.message)
+              return asJson({
+                ok: false, todo: false, status: 'blocked', attempted: false,
+                reason: messages.join('；') || 'copilot preflight 判定不可執行',
+                preflight: { checked: true, runnable: false, reasons: pfCheck.reasons, stats: pfCheck.stats, skipped_unknown_cap: pfCheck.skipped_unknown_cap },
+                hint: '先補齊/練好幹員，或改用不需要這些幹員的作業；確定要硬跑可用 skip_preflight:true（會記 skipped_preflight）。',
+                runtime, argv: null, address: pf.address, profile: prof.name, client_type: ct.client_type,
+                stage_name: loaded.stage_name, source: loaded.source, deprecated_format: loaded.deprecated_format === true,
+                exit_code: null, timed_out: null, stdout_tail: null, stderr_tail: null,
+              })
+            }
+          }
+        }
+
         const plan = await prepareCopilotRun({
           input,
           dataDir: ctx.ark.config.dataDir,
@@ -319,19 +369,20 @@ export const toolsPlugin = {
           profile: prof.name,
           formation: args.formation === true,
           loopTimes: Number(args.loop_times ?? 1),
-        })
+        }, { preloaded: { buf: loaded.buf, source: loaded.source, deprecated_format: loaded.deprecated_format === true } })
         if (plan.ok !== true) return asJson({ ok: false, todo: false, reason: plan.error, hint: plan.hint, address: pf.address, profile: prof.name, client_type: ct.client_type })
         try {
           verifyPinnedCopilot(plan.pinned_path, plan.sha256)
         } catch (e) {
           return asJson({ ok: false, todo: false, reason: `作業副本核對失敗：${(e as Error).message}`, hint: '重新抓一次作業' })
         }
-        const dryRun = args.dry_run === true
         const argv = [...plan.argv, ...(dryRun ? ['--dry-run'] : [])]
         const result = await runMaaCommand(ctx.arkMaa.config.binary, argv)
         return asJson({
           ok: result.ok,
           todo: false,
+          status: result.ok ? 'ok' : 'failed',
+          attempted: true,
           reason: result.ok ? null : (result.timedOut ? 'maa 執行逾時' : (result.error ?? 'maa 執行失敗')),
           runtime,
           argv,
@@ -347,6 +398,8 @@ export const toolsPlugin = {
           exit_code: result.code,
           timed_out: result.timedOut,
           dry_run: dryRun,
+          preflight: preflightResult,
+          ...(skipPreflight ? { skipped_preflight: true } : {}),
           stdout_tail: tail(result.stdout),
           stderr_tail: tail(result.stderr),
         })

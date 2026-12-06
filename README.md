@@ -28,7 +28,7 @@ AI 就會自動呼叫 `ark_configure` 把伺服器存進本機資料庫，接著
 |---|---|---|
 | ark-core | P0 | 設定、SQLite + JSONL 落地、run_id、`ark_status`、`ark_configure`（對話內免改檔設定） |
 | ark-device | P0 + P3 | PlayCover / ADB / Windows PC（win32）後端、自動偵測、截圖；`device_tap`/`device_swipe`（tier=approval，只支援 adb，武裝＋人工批准才可能送輸入） |
-| ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`/`maa_startup`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile） |
+| ark-maa | P0 + P3 | `maa_probe`（query）；`maa_fight`/`maa_copilot`/`maa_startup`（tier=action，只支援 adb，未武裝由 guard deny；執行前檢查 profile；`maa_copilot` 預設先跑 preflight，不可執行回 `status=blocked` 且不 spawn，`skip_preflight:true` 可繞過並記 `skipped_preflight`） |
 | ark-guard | P1 | 已實作：宣告式門禁、碎石/理智藥上限、熔斷、稽核、通知。預設**未武裝** → 仍只能查詢 |
 | ark-auto | v1.1 | 日常一條龍（7 工具）：`ark_auto_status`（query）、`ark_auto_daily`/`ark_auto_fight`/`ark_auto_copilot`/`ark_auto_startup`/`ark_auto_task`（action）、`ark_auto_stop`（configure）；經 maa-cli 子程序，dryRun 可先看 argv |
 | ark-guide | P2 A+B+L2+L3 | `guide_search`（本地）、`guide_import`（configure）、`guide_search_remote`（L2 遠端檢索：分頁掃描+客戶端關卡過濾+本地快取）、`guide_fetch_bili`（L3：B 站影片簡介＋置頂評論抽 prts:// 作業碼） |
@@ -302,11 +302,11 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 測試狀態（v1.2：P1 guard + P2 A/B + L2 + 材料刷取 + P3 執行類 + L3 + ark-auto + preflight，Windows / Node 24 實測）
 
-`npm test`：202 項 — 202 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
+`npm test`：213 項 — 213 pass、0 fail、0 skip（`npm run typecheck` 綠；ark-auto 的紅線/真實 spawn 測試全部在 Windows 上實跑，fixtures 用 Node .mjs）。
 
 - `test/ark-auto.test.ts`（21 項）：dryRun 不 spawn、未武裝 deny、紅線（stone=1）、task 白名單/拒絕未知任務、Summary 解析（stars/goal 不臆測）、背景執行/停止/逾時、工具面 7 個 ark_auto_* 且不註冊 ark_guard_*。
 - `test/fight.test.ts`（3 項）與 `test/copilot.test.ts`（4 項）：client-type 推導/fail-fast、profile 預檢、copilot 任務檔+SHA-256 釘住。
-- `test/preflight.test.ts`（19 項）：MMECH/MMISS/MZERO/MDATA、caps 邊界（level==cap 過、cap+1 MDATA）、合法精英化集合（1★ E1 vs 2★ E1）、UNKNOWN_CAP 分層（key/非 key）、key_source、替補豁免、核心加嚴、stats 分離、工具層與原始碼掃描。
+- `test/preflight.test.ts`（26 項）：MMECH/MMISS/MZERO/MDATA、caps 邊界（level==cap 過、cap+1 MDATA）、合法精英化集合（1★ E1 vs 2★ E1、4★/6★ E3）、UNKNOWN_CAP 分層（key/非 key）、key_source（opers<=3／skill>0／skill_usage）、替補豁免、核心加嚴、R52/R4A/R3A、own/owned 正規化、stats 分離、工具層與原始碼掃描。
 
 - `test/p3-startup.test.ts`（8 項）：四個 server 的 CLIENT_TYPE 推導（tw/cn/jp/global）、config.clientType 覆寫與大小寫正規化、server=unset 明確錯誤、profile 缺失提示 `maa init -n`、未武裝 `not-armed` deny、win32 拒絕、失敗如實回報 exit code/stderr、timeout_ms 上下限、argv 純函式。**只注入 fake runner。**
 
@@ -330,6 +330,7 @@ npm run p0             # 隨插即用：預設 server=tw、runtime=auto 自動�
 
 ## 更新紀錄
 
+- **1.2.1**：`own`/`owned` 別名正規化（兩欄都缺回明確錯誤，不再假 MMISS）；`maa_copilot` 預設先跑 preflight，不可執行回 `status=blocked`／`attempted=false` 且不 spawn，`skip_preflight` 逃生口會記 `skipped_preflight`；失敗訊息改成人話（實際練度＋門檻＋建議）。
 - **1.2.0**：新增 `ark-copilot-preflight` 模組與 `copilot_preflight`（tier=query）——把線下驗過的 copilot 可執行性判定正式化（caps、合法精英化、核心加嚴、替補豁免、UNKNOWN_CAP 分層、key_source）。
 - **1.1.1**：修正插件卸載 / dsh 結束時 maa-cli 不會停止的問題（孤兒程序）；執行類工具改為預設背景執行，並在 DSH 提供 `ctx.jobs` 時登記為背景工作（完成自動通知）；任務檔改為通過 ark-guard 授權後才寫出；新增跨平台程序樹終止測試與 GitHub Actions CI（ubuntu / macOS / Windows）。
 - **1.1.0**：合併上游 feat/ark-auto-v1.1（ark-auto 7 工具、shared/runner、ark-guard GuardDenied/authorize/停止與流水線），保留本地 maa_fight/maa_copilot/maa_startup/device_tap/device_swipe 與 client-type/optional stage/series/drops/dry_run/prts://；工具共 29 個。

@@ -70,13 +70,20 @@ export declare function sha256Hex(buf: Buffer | string): string;
  * 解析→驗結構→SHA-256 釘住→寫 maa run 任務檔（client_type 寫在任務檔頂層）。
  * 不執行任何內容、不啟動 MAA。
  */
+export type CopilotPreloaded = {
+    buf: Buffer;
+    source: 'prts' | 'maa_deprecated' | 'json' | 'file';
+    deprecated_format?: boolean;
+};
 export declare function prepareCopilotRun(req: CopilotRunRequest, opts?: {
     fetcher?: CopilotFetchLike;
     timeoutMs?: number;
+    preloaded?: CopilotPreloaded;
 }): Promise<CopilotRunResult>;
 export type CopilotDocResult = {
     ok: true;
     doc: Record<string, unknown>;
+    buf: Buffer;
     stage_name: string;
     source: 'prts' | 'maa_deprecated' | 'json' | 'file';
     deprecated_format?: boolean;

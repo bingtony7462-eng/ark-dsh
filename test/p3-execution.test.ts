@@ -259,6 +259,134 @@ test('P3 maa_copilot：改走 maa run + 任務檔（copilot 不吃 --client-type
   }
 })
 
+test('P3 maa_copilot：preflight 不可執行時直接拒絕（status=blocked、attempted=false、不 spawn）', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const b = await boot({ runtime: 'adb', profile: PROFILE, guard: ARMED })
+  try {
+    const roster = (operators: unknown[]) => ({ format: 'ark-box/1', source: 'test', updated_at: '2026-01-01T00:00:00.000Z', operators })
+    b.ctx.ark.store.setKv('ark.box.roster', roster([
+      { name: '砾', rarity: 4, elite: 0, level: 1, potential: 0, owned: true },
+      { name: '能天使', rarity: 6, elite: 2, level: 90, potential: 0, owned: true },
+      { name: '德克薩斯', rarity: 5, elite: 2, level: 80, potential: 0, owned: true },
+      { name: '白面鴞', rarity: 5, elite: 2, level: 80, potential: 0, owned: true },
+    ]))
+    const doc = {
+      stage_name: '1-7',
+      actions: [{ type: 'Deploy', name: '阿米婭', location: [1, 1], direction: 'Right' }],
+      opers: [
+        { name: '砾', skill: 1 }, { name: '能天使', skill: 1 },
+        { name: '德克薩斯', skill: 1 }, { name: '白面鴞', skill: 1 },
+      ],
+    }
+    const r = await b.call('maa_copilot', { copilot: JSON.stringify(doc) })
+    assert.equal(r.isError, false, JSON.stringify(r))
+    const v = r.value as any
+    assert.equal(v.ok, false)
+    assert.equal(v.status, 'blocked')
+    assert.equal(v.attempted, false)
+    assert.equal(v.preflight.runnable, false)
+    assert.equal(v.preflight.reasons[0].rule, 'R4A')
+    assert.match(v.preflight.reasons[0].message, /砾 4★ E0 lv1/)
+    assert.match(v.preflight.reasons[0].message, /→ 建議先練砾/)
+    assert.match(v.reason, /砾 4★ E0 lv1/)
+    assert.equal(v.exit_code, null)
+    assert.equal(v.argv, null)
+    assert.equal(maa.calls.length, 0, '被 preflight 擋下時不得 spawn')
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+    await b.dispose()
+  }
+})
+
+test('P3 maa_copilot：preflight 可執行 → 照常 spawn，結果附 preflight', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const b = await boot({ runtime: 'adb', profile: PROFILE, guard: ARMED })
+  try {
+    const roster = (operators: unknown[]) => ({ format: 'ark-box/1', source: 'test', updated_at: '2026-01-01T00:00:00.000Z', operators })
+    b.ctx.ark.store.setKv('ark.box.roster', roster([
+      { name: '砾', rarity: 4, elite: 1, level: 60, potential: 0, owned: true },
+      { name: '能天使', rarity: 6, elite: 2, level: 90, potential: 0, owned: true },
+    ]))
+    const doc = {
+      stage_name: '1-7',
+      actions: [{ type: 'Deploy', name: '阿米婭', location: [1, 1], direction: 'Right' }],
+      opers: [{ name: '砾', skill: 1 }, { name: '能天使', skill: 1 }],
+    }
+    const r = await b.call('maa_copilot', { copilot: JSON.stringify(doc) })
+    const v = r.value as any
+    assert.equal(v.ok, true, JSON.stringify(v))
+    assert.equal(v.attempted, true)
+    assert.equal(v.preflight.runnable, true)
+    assert.deepEqual(v.preflight.reasons, [])
+    assert.equal(v.skipped_preflight, undefined)
+    assert.equal(maa.calls.length, 1)
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+    await b.dispose()
+  }
+})
+
+test('P3 maa_copilot：skip_preflight 逃生口可繞過，並記 skipped_preflight', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const b = await boot({ runtime: 'adb', profile: PROFILE, guard: ARMED })
+  try {
+    b.ctx.ark.store.setKv('ark.box.roster', { format: 'ark-box/1', source: 'test', updated_at: '2026-01-01T00:00:00.000Z', operators: [
+      { name: '砾', rarity: 4, elite: 0, level: 1, potential: 0, owned: true },
+    ] })
+    const doc = {
+      stage_name: '1-7',
+      actions: [{ type: 'Deploy', name: '阿米婭', location: [1, 1], direction: 'Right' }],
+      opers: [{ name: '砾', skill: 1 }],
+    }
+    const r = await b.call('maa_copilot', { copilot: JSON.stringify(doc), skip_preflight: true })
+    const v = r.value as any
+    assert.equal(v.ok, true, JSON.stringify(v))
+    assert.equal(v.skipped_preflight, true)
+    assert.equal(v.preflight, null)
+    assert.equal(maa.calls.length, 1)
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+    await b.dispose()
+  }
+})
+
+test('P3 maa_copilot：dry_run 仍先 preflight，但不可執行也照跑（附 preflight 結果）', async () => {
+  const env = fightEnv()
+  const maa = capture()
+  MAA_EXEC_OVERRIDES.runner = maa.runner
+  const b = await boot({ runtime: 'adb', profile: PROFILE, guard: ARMED })
+  try {
+    b.ctx.ark.store.setKv('ark.box.roster', { format: 'ark-box/1', source: 'test', updated_at: '2026-01-01T00:00:00.000Z', operators: [
+      { name: '砾', rarity: 4, elite: 0, level: 1, potential: 0, owned: true },
+    ] })
+    const doc = {
+      stage_name: '1-7',
+      actions: [{ type: 'Deploy', name: '阿米婭', location: [1, 1], direction: 'Right' }],
+      opers: [{ name: '砾', skill: 1 }],
+    }
+    const r = await b.call('maa_copilot', { copilot: JSON.stringify(doc), dry_run: true })
+    const v = r.value as any
+    assert.equal(v.ok, true, JSON.stringify(v))
+    assert.equal(v.dry_run, true)
+    assert.equal(v.preflight.runnable, false)
+    assert.equal(maa.calls.length, 1)
+    assert.equal(maa.calls[0]!.at(-1), '--dry-run')
+  } finally {
+    delete MAA_EXEC_OVERRIDES.runner
+    env.restore()
+    await b.dispose()
+  }
+})
+
 test('P3 maa_fight：stage 可省略（打目前/上次那關），argv 直接省略位置參數', async () => {
   const env = fightEnv()
   const maa = capture()

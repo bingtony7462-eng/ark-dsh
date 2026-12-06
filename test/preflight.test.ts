@@ -53,7 +53,8 @@ test('核心作業加嚴：opers<=3 時 6★ E1/Lv60 要被擋（非核心 Lv60 
   assert.equal(core.core_job, true)
   assert.equal(core.runnable, false)
   assert.equal(core.opers.find(o => o.name === '能天使')!.rule, 'R62')
-  assert.match(core.opers.find(o => o.name === '能天使')!.message!, /核心作業加嚴/)
+  assert.match(core.opers.find(o => o.name === '能天使')!.message!, /需 E2 或 lv70 以上/)
+  assert.match(core.opers.find(o => o.name === '能天使')!.message!, /→ 建議/)
 
   const coreAt70 = run(doc([{ name: '能天使', skill: 1 }, { name: '德克薩斯', skill: 1 }, { name: '白面鴞', skill: 1 }]), [
     op('能天使', 6, 1, 70), op('德克薩斯', 5, 2, 80), op('白面鴞', 5, 2, 80),
@@ -229,6 +230,72 @@ test('caps 覆寫：自訂上限生效（config caps）', () => {
   assert.notEqual(r.opers[0]!.rule, 'MDATA')
   const over = run(doc([{ name: '能天使', skill: 1 }]), [op('能天使', 6, 2, 101)], { caps: [{ rarity: 6, elite: 2, max_level: 100 }] })
   assert.equal(over.opers[0]!.rule, 'MDATA')
+})
+
+test('normalizeRoster：OperBox 原始 own 形狀可用（不會假 MMISS）', () => {
+  const r = evaluateCopilotPreflight({
+    doc: doc([{ name: '能天使', skill: 1 }]),
+    roster: { operators: [{ name: '能天使', rarity: 6, elite: 2, level: 90, potential: 0, own: true }] },
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.runnable, true, JSON.stringify(r.reasons))
+  assert.equal(r.opers[0]!.owned, true)
+})
+
+test('normalizeRoster：owned 形狀可用', () => {
+  const r = evaluateCopilotPreflight({
+    doc: doc([{ name: '能天使', skill: 1 }]),
+    roster: { operators: [{ name: '能天使', rarity: 6, elite: 2, level: 90, potential: 0, owned: true }] },
+  })
+  assert.equal(r.runnable, true)
+})
+
+test('normalizeRoster：own/owned 都缺 → 明確錯誤，不得掉進 MMISS', () => {
+  const r = evaluateCopilotPreflight({
+    doc: doc([{ name: '能天使', skill: 1 }]),
+    roster: { operators: [{ name: '能天使', rarity: 6, elite: 2, level: 90 }] },
+  })
+  assert.equal(r.ok, false)
+  assert.match(r.reason!, /missing owned\/own/)
+  assert.equal(r.opers.length, 0)
+  assert.equal(r.reasons.some(x => x.rule === 'MMISS'), false)
+})
+
+test('valid-elite：4★/6★ 的 elite 3 也是 MDATA', () => {
+  for (const rarity of [4, 6]) {
+    const r = run(doc([{ name: '越界', skill: 1 }]), [op('越界', rarity, 3, 60)])
+    assert.equal(r.opers[0]!.rule, 'MDATA', `${rarity}★ E3 應 MDATA`)
+    assert.match(r.opers[0]!.message!, /不可能有精英化 3/)
+  }
+})
+
+test('key_source：skill_usage 也算 key', () => {
+  const r = run(doc([
+    { name: '能天使', skill: 1 }, { name: '德克薩斯', skill: 1 }, { name: '白面鴞', skill: 1 },
+    { name: '砾', skill_usage: 1 },
+  ]), [op('能天使', 6, 2, 90), op('德克薩斯', 5, 2, 80), op('白面鴞', 5, 2, 80), op('砾', 4, 2, 70)])
+  const o = r.opers.find(x => x.name === '砾')!
+  assert.equal(o.key, true)
+  assert.equal(o.key_source, 'skill_usage')
+  assert.equal(r.key_count, 4)
+})
+
+test('規則覆蓋：R52 / R4A / R3A 各一個失敗案例', () => {
+  assert.equal(run(doc([{ name: '五星', skill: 1 }]), [op('五星', 5, 1, 1)]).opers[0]!.rule, 'R52')
+  assert.equal(run(doc([{ name: '四星', skill: 1 }]), [op('四星', 4, 0, 1)]).opers[0]!.rule, 'R4A')
+  assert.equal(run(doc([{ name: '三星', skill: 1 }]), [op('三星', 3, 0, 1)]).opers[0]!.rule, 'R3A')
+})
+
+test('失敗訊息要 actionable：含實際練度、門檻與建議', () => {
+  const r = run(doc([{ name: '砾', skill: 1 }, { name: '能天使', skill: 1 }, { name: '德克薩斯', skill: 1 }]), [
+    op('砾', 4, 0, 1), op('能天使', 6, 2, 90), op('德克薩斯', 5, 2, 80),
+  ])
+  const msg = r.reasons.find(x => x.oper === '砾')!.message
+  assert.match(msg, /砾 4★ E0 lv1/)
+  assert.match(msg, /需 E1 lv40 以上/)
+  assert.match(msg, /→ 建議先練砾/)
+  assert.equal(r.reasons.find(x => x.oper === '砾')!.elite, 0)
+  assert.equal(r.reasons.find(x => x.oper === '砾')!.level, 1)
 })
 
 test('工具層：未武裝可用、tier=query；沒有 box 回 todo；有 box 後回 runnable', async () => {

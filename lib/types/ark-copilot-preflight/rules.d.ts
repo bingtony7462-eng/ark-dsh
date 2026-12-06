@@ -28,6 +28,23 @@ export interface RosterOper {
 export interface RosterLike {
     operators: RosterOper[];
 }
+/** 原始 box 形狀：OperBox 的欄位是 `own`，box_import 之後是 `owned`；兩者都要吃。 */
+export interface RawRoster {
+    operators?: unknown;
+}
+export interface NormalizeOk {
+    ok: true;
+    operators: RosterOper[];
+}
+export interface NormalizeErr {
+    ok: false;
+    error: string;
+}
+/**
+ * 把 box 資料正規化成 RosterOper：`own`／`owned` 都接受；兩者都缺 → 明確錯誤（不要讓它變成 MMISS）。
+ * 這層是 preflight 的入口防線，OperBox 原始 JSON 可直接餵。
+ */
+export declare function normalizeRoster(input: unknown): NormalizeOk | NormalizeErr;
 export interface PreflightOper {
     name: string;
     skill?: unknown;
@@ -40,7 +57,8 @@ export interface PreflightDoc {
 }
 export interface PreflightInput {
     doc: unknown;
-    roster: RosterLike | null;
+    /** 接受正規化後的 {operators:[...]} 或 OperBox 原始形狀（own/owned 皆可）。 */
+    roster: unknown;
     /** 個別 rarity×elite 的上限覆寫（config）。 */
     caps?: readonly CapsOverride[];
     /** 額外的最低精英化要求：key 可用幹員名或 rarity（字串）指定。 */
@@ -68,6 +86,8 @@ export interface PreflightReason {
     rule: RuleId;
     message: string;
     oper?: string;
+    elite?: number | null;
+    level?: number | null;
 }
 export interface PreflightStats {
     unknown_cap: number;

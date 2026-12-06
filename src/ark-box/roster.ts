@@ -101,7 +101,7 @@ export function normalizeRoster(input: unknown, source: string | null): { roster
       name,
       rarity, elite, level, potential,
       skills: skills.skills,
-      owned: o.owned === undefined ? true : o.owned !== false,
+      owned: o.owned === undefined ? (o.own === undefined ? true : o.own !== false) : o.owned !== false,
       note: typeof o.note === 'string' && o.note.trim() !== '' ? o.note.trim() : null,
     })
     if (errors.length >= 10) break

@@ -65,6 +65,8 @@ const outputSchema = {
           rule: { type: 'string', enum: ruleEnum, required: true },
           message: { type: 'string', required: true },
           oper: { type: 'string' },
+          elite: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+          level: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         },
       },
     },

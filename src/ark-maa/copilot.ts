@@ -210,11 +210,15 @@ async function resolveInput(input: string, fetcherOverride: CopilotFetchLike | u
  * 解析→驗結構→SHA-256 釘住→寫 maa run 任務檔（client_type 寫在任務檔頂層）。
  * 不執行任何內容、不啟動 MAA。
  */
-export async function prepareCopilotRun(req: CopilotRunRequest, opts: { fetcher?: CopilotFetchLike; timeoutMs?: number } = {}): Promise<CopilotRunResult> {
+export type CopilotPreloaded = { buf: Buffer; source: 'prts' | 'maa_deprecated' | 'json' | 'file'; deprecated_format?: boolean }
+
+export async function prepareCopilotRun(req: CopilotRunRequest, opts: { fetcher?: CopilotFetchLike; timeoutMs?: number; preloaded?: CopilotPreloaded } = {}): Promise<CopilotRunResult> {
   const timeoutMs = opts.timeoutMs ?? COPILOT_TIMEOUT_MS
   const hint = '輸入可為 prts://<id>、純數字 id、JSON 字串或本機 .json 絕對路徑；作業集 prts://s<id> 暫不支援'
   try {
-    const { buf, source, deprecated } = await resolveInput(req.input, opts.fetcher, timeoutMs)
+    const { buf, source, deprecated } = opts.preloaded
+      ? { buf: opts.preloaded.buf, source: opts.preloaded.source, deprecated: opts.preloaded.deprecated_format === true }
+      : await resolveInput(req.input, opts.fetcher, timeoutMs)
     parseCopilotJson(buf) // 先驗結構，壞資料不落地
     const sha = sha256(buf)
     const pinDir = join(req.dataDir, 'copilot')
@@ -237,6 +241,7 @@ export async function prepareCopilotRun(req: CopilotRunRequest, opts: { fetcher?
 export type CopilotDocResult = {
   ok: true
   doc: Record<string, unknown>
+  buf: Buffer
   stage_name: string
   source: 'prts' | 'maa_deprecated' | 'json' | 'file'
   deprecated_format?: boolean
@@ -252,7 +257,7 @@ export async function loadCopilotDocument(input: string, opts: { fetcher?: Copil
     const { buf, source, deprecated } = await resolveInput(input.trim(), opts.fetcher, opts.timeoutMs ?? COPILOT_TIMEOUT_MS)
     const { stage_name } = parseCopilotJson(buf)
     const doc = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>
-    return { ok: true, doc, stage_name, source, ...(deprecated ? { deprecated_format: true } : {}) }
+    return { ok: true, doc, buf, stage_name, source, ...(deprecated ? { deprecated_format: true } : {}) }
   } catch (e) {
     return { ok: false, error: (e as Error).message, hint }
   }

@@ -46,6 +46,59 @@ export interface RosterOper {
 
 export interface RosterLike { operators: RosterOper[] }
 
+/** 原始 box 形狀：OperBox 的欄位是 `own`，box_import 之後是 `owned`；兩者都要吃。 */
+export interface RawRoster {
+  operators?: unknown
+}
+
+export interface NormalizeOk { ok: true; operators: RosterOper[] }
+export interface NormalizeErr { ok: false; error: string }
+
+function numOrNull(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
+  return null
+}
+
+/**
+ * 把 box 資料正規化成 RosterOper：`own`／`owned` 都接受；兩者都缺 → 明確錯誤（不要讓它變成 MMISS）。
+ * 這層是 preflight 的入口防線，OperBox 原始 JSON 可直接餵。
+ */
+export function normalizeRoster(input: unknown): NormalizeOk | NormalizeErr {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'box 資料必須是物件（{operators:[...]}）' }
+  const raw = (input as Record<string, unknown>).operators
+  if (!Array.isArray(raw)) return { ok: false, error: 'box 資料缺少 operators 陣列' }
+  if (raw.length === 0) return { ok: false, error: 'box 資料的 operators 是空的' }
+  const operators: RosterOper[] = []
+  const missingOwnership: string[] = []
+  for (const [i, item] of raw.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, error: `operators[${i}] 不是物件` }
+    const o = item as Record<string, unknown>
+    const name = typeof o.name === 'string' ? o.name.trim() : ''
+    if (!name) return { ok: false, error: `operators[${i}] 缺少 name` }
+    let owned: boolean
+    if (typeof o.owned === 'boolean') owned = o.owned
+    else if (typeof o.own === 'boolean') owned = o.own
+    else {
+      missingOwnership.push(name)
+      continue
+    }
+    operators.push({
+      name,
+      rarity: numOrNull(o.rarity),
+      elite: numOrNull(o.elite),
+      level: numOrNull(o.level),
+      potential: numOrNull(o.potential),
+      owned,
+    })
+  }
+  if (missingOwnership.length) {
+    const list = missingOwnership.slice(0, 5).join('、')
+    return { ok: false, error: `box 資料缺少 owned/own 欄位（missing owned/own）：${list}${missingOwnership.length > 5 ? ` 等 ${missingOwnership.length} 筆` : ''}` }
+  }
+  return { ok: true, operators }
+}
+
 export interface PreflightOper {
   name: string
   skill?: unknown
@@ -60,7 +113,8 @@ export interface PreflightDoc {
 
 export interface PreflightInput {
   doc: unknown
-  roster: RosterLike | null
+  /** 接受正規化後的 {operators:[...]} 或 OperBox 原始形狀（own/owned 皆可）。 */
+  roster: unknown
   /** 個別 rarity×elite 的上限覆寫（config）。 */
   caps?: readonly CapsOverride[]
   /** 額外的最低精英化要求：key 可用幹員名或 rarity（字串）指定。 */
@@ -83,7 +137,13 @@ export interface OperVerdict {
 
 export interface SkippedUnknownCap { name: string; rarity: number | null; elite: number | null }
 
-export interface PreflightReason { rule: RuleId; message: string; oper?: string }
+export interface PreflightReason {
+  rule: RuleId
+  message: string
+  oper?: string
+  elite?: number | null
+  level?: number | null
+}
 
 export interface PreflightStats { unknown_cap: number; failed: number }
 
@@ -122,11 +182,16 @@ function baseThresholdRule(rarity: number): RuleId {
   return 'R3A'
 }
 
-function thresholdMessage(rarity: number, core: boolean): string {
-  if (rarity >= 6) return core ? '6★需精英二或等級 ≥70（核心作業加嚴）' : '6★需精英二或等級 ≥60'
-  if (rarity === 5) return '5★需精英二或等級 ≥50'
-  if (rarity === 4) return '4★需精英一且等級 ≥40'
-  return '3★以下需精英一且等級 ≥30'
+function thresholdNeed(rarity: number, core: boolean): string {
+  if (rarity >= 6) return core ? 'E2 或 lv70 以上' : 'E2 或 lv60 以上'
+  if (rarity === 5) return 'E2 或 lv50 以上'
+  if (rarity === 4) return 'E1 lv40 以上'
+  return 'E1 lv30 以上'
+}
+
+/** 給人看的失敗訊息：帶實際練度、門檻與下一步建議（不要只丟 rule id）。 */
+function thresholdFailureMessage(name: string, rarity: number, elite: number, level: number, core: boolean): string {
+  return `${name} ${rarity}★ E${elite} lv${level}，需 ${thresholdNeed(rarity, core)} → 建議先練${name}，或改用不需${name}的作業`
 }
 
 /** 稀有度門檻（回 true = 通過）。核心作業只加嚴 6★。 */
@@ -159,9 +224,11 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
   if (!Array.isArray(d.opers)) return empty('作業缺少 opers 陣列（沒有需要上場的幹員可判定）')
   const rawOpers = d.opers as unknown[]
   if (rawOpers.length === 0) return empty('作業的 opers 是空的，無法判定')
-  if (!roster || !Array.isArray(roster.operators) || roster.operators.length === 0) {
+  if (roster === null || roster === undefined) {
     return empty('ArkStore 內沒有 box 資料（請先用 box_import 匯入），無法判定可執行性', true)
   }
+  const normalized = normalizeRoster(roster)
+  if (normalized.ok !== true) return empty(normalized.error)
 
   const caps = mergeCaps(input.caps)
   const stage = typeof d.stage_name === 'string' ? d.stage_name : null
@@ -169,8 +236,7 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
 
   // box：同名多筆視為 id 重複；own 只看 owned === true。
   const rosterByName = new Map<string, RosterOper[]>()
-  for (const op of roster.operators) {
-    if (!op || typeof op.name !== 'string' || op.name.trim() === '') continue
+  for (const op of normalized.operators) {
     const list = rosterByName.get(op.name) ?? []
     list.push(op)
     rosterByName.set(op.name, list)
@@ -186,7 +252,9 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
   let unknownCap = 0
   let nonKeySkipped = 0
 
-  const addReason = (rule: RuleId, message: string, oper?: string) => { reasons.push({ rule, message, ...(oper ? { oper } : {}) }) }
+  const addReason = (rule: RuleId, message: string, oper?: string, elite?: number | null, level?: number | null) => {
+    reasons.push({ rule, message, ...(oper ? { oper } : {}), elite: elite ?? null, level: level ?? null })
+  }
 
   for (const raw of rawOpers) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -233,7 +301,7 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
       display.rule = rule
       display.message = message
       failed += 1
-      addReason(rule, message, name)
+      addReason(rule, message, name, display.elite, display.level)
     }
 
     if (seenDocNames.has(name)) { fail('MDATA', '作業內幹員名稱重複（id 重複）'); opers.push(display); continue }
@@ -241,24 +309,24 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
 
     if (rosterHit.length > 1) { fail('MDATA', 'box 內同名幹員重複（id 重複），請重新匯入乾淨資料'); opers.push(display); continue }
     if (!owned) {
-      if (rosterHit.length === 0) fail('MMECH', `機制/裝置單位（box 的 own 與 all 都沒有 ${name}）→ 台服 incompatible`)
-      else fail('MMISS', `缺少幹員 ${name}（box 的 all 有、own 沒有）`)
+      if (rosterHit.length === 0) fail('MMECH', `${name} 是機制/裝置單位（box 的 own 與 all 都沒有）→ 台服 incompatible，建議換一份作業`)
+      else fail('MMISS', `缺少幹員 ${name}（box 的 all 有、own 沒有）→ 建議先取得${name}，或改用不需要${name}的作業`)
       opers.push(display)
       continue
     }
 
     const op = ownedHit as RosterOper
     // 資料完整性（MZERO / MDATA）先於練度判定。
-    if (typeof op.owned !== 'boolean') { fail('MDATA', `${name} 的 owned 不是布林值`); opers.push(display); continue }
+    if (typeof op.owned !== 'boolean') { fail('MDATA', `${name} 的 owned 不是布林值 → 請修正 box 資料`); opers.push(display); continue }
     if (op.potential !== null && op.potential !== undefined && (!isInt(op.potential) || op.potential < 0 || op.potential > 6)) {
-      fail('MDATA', `${name} 的 potential 必須是 0~6（目前 ${String(op.potential)}）`); opers.push(display); continue
+      fail('MDATA', `${name} 的 potential 必須是 0~6（目前 ${String(op.potential)}）→ 請修正 box 資料`); opers.push(display); continue
     }
-    if (op.level === 0) { fail('MZERO', `${name} 的 level 是 0（典型症狀：box 用 all_opers 匯入）`); opers.push(display); continue }
-    if (!isInt(op.level) || op.level < 1) { fail('MDATA', `${name} 的 level 必須是 ≥1 的整數（目前 ${String(op.level)}）`); opers.push(display); continue }
+    if (op.level === 0) { fail('MZERO', `${name} 的 level 是 0（典型症狀：box 用 all_opers 匯入）→ 請重新匯入正確的 box（own/owned）`); opers.push(display); continue }
+    if (!isInt(op.level) || op.level < 1) { fail('MDATA', `${name} 的 level 必須是 ≥1 的整數（目前 ${String(op.level)}）→ 請修正 box 資料`); opers.push(display); continue }
 
     const rarityUnknown = !isInt(op.rarity) || op.rarity < 1 || op.rarity > 6
-    if (!isInt(op.rarity)) { fail('MDATA', `${name} 的 rarity 不是整數（目前 ${String(op.rarity)}）`); opers.push(display); continue }
-    if (!isInt(op.elite)) { fail('MDATA', `${name} 的 elite 不是整數（目前 ${String(op.elite)}）`); opers.push(display); continue }
+    if (!isInt(op.rarity)) { fail('MDATA', `${name} 的 rarity 不是整數（目前 ${String(op.rarity)}）→ 請修正 box 資料`); opers.push(display); continue }
+    if (!isInt(op.elite)) { fail('MDATA', `${name} 的 elite 不是整數（目前 ${String(op.elite)}）→ 請修正 box 資料`); opers.push(display); continue }
 
     // 未知稀有度 → unknown cap（列出來，不靜默跳過）。
     if (rarityUnknown) {
@@ -267,7 +335,7 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
       display.rule = 'UNKNOWN_CAP'
       if (key) {
         display.message = `無法判定 ${name} 的練度（caps 未涵蓋 rarity=${String(op.rarity)} elite=${op.elite}），請補 caps 或人工確認`
-        addReason('UNKNOWN_CAP', display.message, name)
+        addReason('UNKNOWN_CAP', display.message, name, op.elite, op.level)
       } else {
         display.message = `非關鍵角色，rarity=${String(op.rarity)} 的 caps 未涵蓋，略過檢查`
         skipped.push({ name, rarity: op.rarity, elite: op.elite })
@@ -279,7 +347,7 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
 
     // 合法 elite 集合：不在集合內是確定錯誤，不是 unknown cap。
     if (!LEGAL_ELITES[op.rarity]!.includes(op.elite)) {
-      fail('MDATA', `${name} 的 ${op.rarity}★ 不可能有精英化 ${op.elite}（合法：${LEGAL_ELITES[op.rarity]!.join('/')}）`)
+      fail('MDATA', `${name} 的 ${op.rarity}★ 不可能有精英化 ${op.elite}（合法：${LEGAL_ELITES[op.rarity]!.join('/')}）→ 請修正 box 資料`)
       opers.push(display)
       continue
     }
@@ -291,7 +359,7 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
       display.rule = 'UNKNOWN_CAP'
       if (key) {
         display.message = `無法判定 ${name} 的練度（caps 未涵蓋 ${op.rarity}★ E${op.elite}），請補 caps 或人工確認`
-        addReason('UNKNOWN_CAP', display.message, name)
+        addReason('UNKNOWN_CAP', display.message, name, op.elite, op.level)
       } else {
         display.message = `非關鍵角色，caps 未涵蓋 ${op.rarity}★ E${op.elite}，略過檢查`
         skipped.push({ name, rarity: op.rarity, elite: op.elite })
@@ -301,8 +369,8 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
       continue
     }
 
-    if (op.level === 0) { fail('MZERO', `${name} 的 level 是 0（典型症狀：box 用 all_opers 匯入）`); opers.push(display); continue }
-    if (op.level > cap) { fail('MDATA', `${name} 的等級 ${op.level} 超過 ${op.rarity}★ E${op.elite} 上限 ${cap}`); opers.push(display); continue }
+    if (op.level === 0) { fail('MZERO', `${name} 的 level 是 0（典型症狀：box 用 all_opers 匯入）→ 請重新匯入正確的 box（own/owned）`); opers.push(display); continue }
+    if (op.level > cap) { fail('MDATA', `${name} 的等級 ${op.level} 超過 ${op.rarity}★ E${op.elite} 上限 ${cap} → 請修正 box 資料`); opers.push(display); continue }
 
     if (!key) {
       display.verdict = 'ok'
@@ -314,18 +382,18 @@ export function evaluateCopilotPreflight(input: PreflightInput): PreflightResult
 
     const minElite = overrideFor(name, op.rarity, minEliteOverrides)
     if (minElite !== null && (!isInt(minElite) || minElite < 0 || minElite > 2)) {
-      fail('MDATA', `${name} 的 minEliteOverrides 值不合法（需 0~2）`)
+      fail('MDATA', `${name} 的 minEliteOverrides 值不合法（需 0~2）→ 請修正參數`)
       opers.push(display)
       continue
     }
     if (minElite !== null && op.elite < minElite) {
-      fail('MIN_ELITE_OVERRIDE', `${name} 需精英化 ≥${minElite}（minEliteOverrides），目前 E${op.elite}`)
+      fail('MIN_ELITE_OVERRIDE', `${name} ${op.rarity}★ E${op.elite} lv${op.level}，需 E${minElite} 以上（minEliteOverrides）→ 建議提升${name}精英化，或移除這個覆寫`)
       opers.push(display)
       continue
     }
 
     if (!meetsThreshold(op.rarity, op.elite, op.level, core)) {
-      fail(baseThresholdRule(op.rarity), `${name}：${thresholdMessage(op.rarity, core)}；目前 ${op.rarity}★ E${op.elite} Lv${op.level}`)
+      fail(baseThresholdRule(op.rarity), thresholdFailureMessage(name, op.rarity, op.elite, op.level, core))
       opers.push(display)
       continue
     }
